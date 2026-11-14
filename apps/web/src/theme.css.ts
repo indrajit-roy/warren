@@ -1,30 +1,29 @@
+import type { ColorName, Colors } from "@control-plane/core/tokens";
+import { darkColors, lightColors } from "@control-plane/core/tokens";
 import { createGlobalTheme, globalStyle } from "@vanilla-extract/css";
 
 /**
- * The design tokens of the app. Each colour has a light and a dark value, and the browser picks
- * one from the theme of the window. A wrong token name is a type error.
+ * Joins the light and the dark value of each shared colour into one CSS value. The browser picks
+ * one of the two from the theme of the window.
+ *
+ * @example
+ * themedColors().ink; // "light-dark(#1f2933, #e4e8ec)"
+ */
+function themedColors(): Colors {
+  const themed = { ...lightColors };
+  for (const name of Object.keys(lightColors) as ColorName[]) {
+    themed[name] = `light-dark(${lightColors[name]}, ${darkColors[name]})`;
+  }
+  return themed;
+}
+
+/**
+ * The design tokens of the app as CSS variables. A wrong token name is a type error.
  *
  * @example
  * style({ color: vars.color.ink2, background: vars.color.surface });
  */
-export const vars = createGlobalTheme(":root", {
-  color: {
-    bg: "light-dark(#f4f5f7, #0f1317)",
-    surface: "light-dark(#ffffff, #171c22)",
-    inset: "light-dark(#f6f7f9, #1c2229)",
-    fill: "light-dark(#eef0f3, #232a32)",
-    fillStrong: "light-dark(#e4e7eb, #2d3640)",
-    ink: "light-dark(#1f2933, #e4e8ec)",
-    ink2: "light-dark(#55616d, #a4aeb9)",
-    ink3: "light-dark(#8a95a1, #6c7783)",
-    accent: "light-dark(#2b6fe0, #77abff)",
-    onStrong: "light-dark(#ffffff, #0e141b)",
-    up: "light-dark(#128a52, #46cf90)",
-    warn: "light-dark(#a96f0f, #e2b250)",
-    down: "light-dark(#cf3f49, #f47c85)",
-    downBg: "light-dark(#fcebec, #3a1d21)",
-  },
-});
+export const vars = createGlobalTheme(":root", { color: themedColors() });
 
 globalStyle(":root", {
   colorScheme: "light dark",

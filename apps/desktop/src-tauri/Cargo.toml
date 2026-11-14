@@ -17,7 +17,7 @@ tauri = { version = "2.12.5", features = ["tray-icon"] }
 dark-light = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-vpn-helper = { path = "../vpn-helper" }
+vpn-helper = { path = "../../../vpn-helper" }
 
 [profile.release]
 codegen-units = 1

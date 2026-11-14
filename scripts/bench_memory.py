@@ -19,7 +19,7 @@ import time
 
 APP_BUNDLE = os.path.abspath(
     os.path.join(
-        os.path.dirname(__file__), "../src-tauri/target/release/bundle/macos/Control Plane.app"
+        os.path.dirname(__file__), "../apps/desktop/src-tauri/target/release/bundle/macos/Control Plane.app"
     )
 )
 MEBIBYTE = 1024 * 1024
@@ -74,7 +74,28 @@ def measure(app_pid):
     return {"app": app, "helpers": helpers, "total": app + sum(helpers.values())}
 
 
-def one_run(settle_seconds):
+def sample_rows_script(count):
+    """Gives a page script that shows `count` sample VPN profiles in the window.
+
+    It sends the page a "vpn-changed" event, the same event that the tray process sends. The
+    profiles exist only in the page: nothing is saved and the VPN helper does not see them.
+    """
+    profiles = [
+        {
+            "id": f"Sample-{index:03}", "status": {"kind": "off"}, "dnsServers": [],
+            "skippedRoutes": [],
+            "domains": [{"domain": f"s{index}.example.com", "source": "company", "enabled": True}],
+        }
+        for index in range(count)
+    ]
+    view = {"error": None, "importing": False, "profiles": profiles}
+    return (
+        "window.__TAURI_INTERNALS__.invoke('plugin:event|emit', "
+        f"{{event: 'vpn-changed', payload: {json.dumps(view)}}})"
+    )
+
+
+def one_run(settle_seconds, app_bundle, sample_rows):
     """Runs the app through all states one time and gives {state name: measurement}."""
     # `open` starts the app as the Finder does. Then macOS makes the app responsible for its own
     # helper processes, and not the terminal that runs this script.
@@ -82,12 +103,12 @@ def one_run(settle_seconds):
     os.mkfifo(pipe_path)
     subprocess.Popen(
         ["open", "-n", "-g", "--stdin", pipe_path, "--env", "CONTROL_PLANE_AUTOMATION=1",
-         "-a", APP_BUNDLE, "--args", "--hidden"]
+         "-a", app_bundle, "--args", "--hidden"]
     )
     actions = open(pipe_path, "w")
     app_pid = int(
         subprocess.run(
-            ["pgrep", "-n", "-f", APP_BUNDLE], capture_output=True, text=True, check=True
+            ["pgrep", "-n", "-f", app_bundle], capture_output=True, text=True, check=True
         ).stdout
     )
 
@@ -104,6 +125,10 @@ def one_run(settle_seconds):
         send("open-window", 10)
         states["2 window open, data loaded"] = measure(app_pid)
         assert states["2 window open, data loaded"]["helpers"], "the web view did not start"
+
+        if sample_rows:
+            send("eval " + sample_rows_script(sample_rows), 10)
+            states[f"2b window open, {sample_rows} sample rows"] = measure(app_pid)
 
         send("toggle-theme", 2)
         send("toggle-theme", 2)
@@ -136,11 +161,13 @@ def main():
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--settle", type=int, default=60, help="seconds to wait after a close")
     parser.add_argument("--json", help="file to write the raw measurements to")
+    parser.add_argument("--app", default=APP_BUNDLE, help="the app bundle to measure")
+    parser.add_argument("--rows", type=int, default=0, help="also measure with this many sample rows")
     arguments = parser.parse_args()
 
     runs = []
     for index in range(arguments.runs):
-        runs.append(one_run(arguments.settle))
+        runs.append(one_run(arguments.settle, os.path.abspath(arguments.app), arguments.rows))
         print(f"run {index + 1} done", flush=True)
     if arguments.json:
         with open(arguments.json, "w") as file:

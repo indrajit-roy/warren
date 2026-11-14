@@ -1,8 +1,6 @@
-import { vanillaExtractPlugin } from "@vanilla-extract/vite-plugin";
-import react from "@vitejs/plugin-react";
-import { defineConfig, lazyPlugins } from "vite-plus";
+import { defineConfig } from "vite-plus";
 
-// https://vite.dev/config/
+// The format and lint rules for the whole repository. Each app has its own build config.
 export default defineConfig({
   fmt: {},
   lint: {
@@ -28,5 +26,4 @@ export default defineConfig({
       },
     ],
   },
-  plugins: lazyPlugins(() => [react(), vanillaExtractPlugin()]),
 });

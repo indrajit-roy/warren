@@ -1,0 +1,32 @@
+{
+  "name": "@control-plane/expo",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "web": "expo start --web"
+  },
+  "dependencies": {
+    "@control-plane/core": "workspace:*",
+    "@expo/metro-runtime": "~58.0.17",
+    "@tauri-apps/api": "catalog:",
+    "expo": "~58.0.25",
+    "expo-status-bar": "~58.0.5",
+    "mobx": "catalog:",
+    "mobx-react-lite": "catalog:",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-reanimated": "4.7.1",
+    "react-native-web": "^0.21.4",
+    "react-native-worklets": "0.13.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
+  }
+}

@@ -15,7 +15,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_BINARY = os.path.join(
-    HERE, "../src-tauri/target/release/bundle/macos/Control Plane.app/Contents/MacOS/control-plane"
+    HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/Control Plane.app/Contents/MacOS/control-plane"
 )
 THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.controlplane.mvp/theme")
 REPORT_SCRIPT = (

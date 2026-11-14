@@ -3,10 +3,10 @@ import { useState } from "react";
 import * as styles from "./App.css.ts";
 import { ReleaseList } from "./ReleaseList.tsx";
 import { ThemeToggle } from "./ThemeToggle.tsx";
-import type { ThemeStore } from "./theme-store.ts";
+import type { ThemeStore } from "@control-plane/core/theme-store";
 import { spacer } from "./ui.css.ts";
 import { VpnSection } from "./VpnSection.tsx";
-import type { VpnStore } from "./vpn-store.ts";
+import type { VpnStore } from "@control-plane/core/vpn-store";
 
 const tabs = [
   { id: "vpn", label: "VPN" },

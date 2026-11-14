@@ -20,21 +20,21 @@ One program runs as two processes.
 tray process (lives for the whole app, about 17 MiB)
   owns: tray icon, native menu, theme, theme file
   never makes a web view
-      |  pipe, one text line for each message (src-tauri/src/protocol.rs)
+      |  pipe, one text line for each message (apps/desktop/src-tauri/src/protocol.rs)
       v
 window process (lives only while the window is open, about 92 MiB with its helpers)
   owns: main window, web view, React app
   ends when the window closes
 ```
 
-| File                                     | Job                                                                          |
-| ---------------------------------------- | ---------------------------------------------------------------------------- |
-| `src-tauri/src/lib.rs`                   | Picks the mode from the arguments (`--hidden`, `--window <theme>`).          |
-| `src-tauri/src/tray.rs`                  | Tray process: menu, theme state, start and stop of the window process.       |
-| `src-tauri/src/window.rs`                | Window process: the window, the `get_theme` and `toggle_theme` commands.     |
-| `src-tauri/src/protocol.rs`              | The messages on the pipe: `theme <light or dark>`, `focus`, `close`, `eval`. |
-| `src/theme-store.ts`                     | MobX store that mirrors the theme of the core.                               |
-| `src/releases.ts`, `src/ReleaseList.tsx` | Server data with TanStack Query and zod.                                     |
+| File                                          | Job                                                                          |
+| --------------------------------------------- | ---------------------------------------------------------------------------- |
+| `apps/desktop/src-tauri/src/lib.rs`           | Picks the mode from the arguments (`--hidden`, `--window <theme>`).          |
+| `apps/desktop/src-tauri/src/tray.rs`          | Tray process: menu, theme state, start and stop of the window process.       |
+| `apps/desktop/src-tauri/src/window.rs`        | Window process: the window, the `get_theme` and `toggle_theme` commands.     |
+| `apps/desktop/src-tauri/src/protocol.rs`      | The messages on the pipe: `theme <light or dark>`, `focus`, `close`, `eval`. |
+| `packages/core/src/theme-store.ts`            | MobX store that mirrors the theme of the core.                               |
+| `apps/web/src/releases.ts`, `ReleaseList.tsx` | Server data with TanStack Query and zod.                                     |
 
 Components have no `useState` and no `useEffect`. State is in the MobX store, and server data is
 in TanStack Query.
@@ -73,11 +73,11 @@ other names, so it works together with Tailscale. The plan and its reasons are i
 window  --pipe-->  tray process  --socket-->  root helper  -->  openvpn (one for each profile)
 ```
 
-| Part                                     | Job                                                                                                                                                                                                     |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `vpn-helper/`                            | Root helper `control-plane-vpnd`. It runs `openvpn`, and it owns the DNS rule and the routes of each tunnel. launchd starts it on demand, and it exits when no tunnel is up and no client is connected. |
-| `src-tauri/src/vpn.rs`                   | Tray process side: the company domain list (`src-tauri/mock/vpn-domains.json`), the user's changes, and the link to the helper.                                                                         |
-| `src/vpn-store.ts`, `src/VpnSection.tsx` | The VPN section of the window.                                                                                                                                                                          |
+| Part                                                            | Job                                                                                                                                                                                                     |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vpn-helper/`                                                   | Root helper `control-plane-vpnd`. It runs `openvpn`, and it owns the DNS rule and the routes of each tunnel. launchd starts it on demand, and it exits when no tunnel is up and no client is connected. |
+| `apps/desktop/src-tauri/src/vpn.rs`                             | Tray process side: the company domain list (`apps/desktop/src-tauri/mock/vpn-domains.json`), the user's changes, and the link to the helper.                                                            |
+| `packages/core/src/vpn-store.ts`, `apps/web/src/VpnSection.tsx` | The VPN section of the window.                                                                                                                                                                          |
 
 - **Tray menu**: one check item for each profile. Many profiles can be on together.
 - **Window**: connect and disconnect, add a profile (from a Pritunl link or an `.ovpn` file), remove a
@@ -135,14 +135,41 @@ Limits of these numbers:
 
 ## Commands
 
-| Command                     | What it does                                                      |
-| --------------------------- | ----------------------------------------------------------------- |
-| `vp install`                | Installs the packages.                                            |
-| `vp run app:dev`            | Runs the app in development mode.                                 |
-| `vp run app:build`          | Builds `src-tauri/target/release/bundle/macos/Control Plane.app`. |
-| `vp run app:check`          | End-to-end check of the built app. It needs no screen.            |
-| `vp run app:bench`          | Memory benchmark of the built app.                                |
-| `cargo test` in `src-tauri` | Test of the pipe messages.                                        |
+| Command                                  | What it does                                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------------ |
+| `vp install`                             | Installs the packages.                                                         |
+| `vp run app:dev`                         | Runs the app in development mode.                                              |
+| `vp run app:build`                       | Builds `apps/desktop/src-tauri/target/release/bundle/macos/Control Plane.app`. |
+| `vp run app:check`                       | End-to-end check of the built app. It needs no screen.                         |
+| `vp run app:bench`                       | Memory benchmark of the built app.                                             |
+| `cargo test` in `apps/desktop/src-tauri` | Test of the pipe messages.                                                     |
+
+### Layout of the repository
+
+| Folder           | What it holds                                                                |
+| ---------------- | ---------------------------------------------------------------------------- |
+| `apps/desktop/`  | The Tauri shell: the tray process, the window process and the bundle config. |
+| `apps/web/`      | The Vite page: plain React with vanilla-extract styles.                      |
+| `apps/expo/`     | The Expo app: React Native parts. It can also build for iOS and Android.     |
+| `packages/core/` | Shared by both pages: the stores, the data checks and the colour tokens.     |
+| `vpn-helper/`    | The root helper.                                                             |
+
+### Two pages for the window
+
+The window can load the Vite page or the Expo page. The Rust code, the tray and the VPN helper are
+the same. Both pages stay for now, so that their memory use can be compared (`--app` and `--rows`
+of `scripts/bench_memory.py`).
+
+| Command                 | What it does                                         |
+| ----------------------- | ---------------------------------------------------- |
+| `vp run app:dev`        | Runs the app in development mode with the Vite page. |
+| `vp run app:dev:expo`   | Runs the app in development mode with the Expo page. |
+| `vp run app:build`      | Builds the app with the Vite page.                   |
+| `vp run app:build:expo` | Builds the app with the Expo page.                   |
+| `vp run typecheck`      | Type check of both pages.                            |
+
+`apps/desktop/src-tauri/tauri.expo.conf.json` holds the difference. The check scripts test the Vite
+page only.
 
 ### Automation channel
 

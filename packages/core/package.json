@@ -1,0 +1,19 @@
+{
+  "name": "@control-plane/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "devDependencies": {
+    "@tauri-apps/api": "catalog:",
+    "mobx": "catalog:",
+    "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "@tauri-apps/api": "catalog:",
+    "mobx": "catalog:",
+    "zod": "catalog:"
+  }
+}

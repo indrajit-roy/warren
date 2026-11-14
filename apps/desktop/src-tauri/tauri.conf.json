@@ -4,10 +4,10 @@
   "version": "0.1.0",
   "identifier": "dev.controlplane.mvp",
   "build": {
-    "frontendDist": "../dist",
+    "frontendDist": "../../web/dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "vp dev",
-    "beforeBuildCommand": "vp run build"
+    "beforeDevCommand": "pnpm --filter @control-plane/web run dev",
+    "beforeBuildCommand": "pnpm --filter @control-plane/web run build"
   },
   "app": {
     "windows": [],
@@ -19,9 +19,9 @@
     "active": true,
     "targets": ["app"],
     "resources": {
-      "../vpn-helper/target/release/control-plane-vpnd": "vpn/control-plane-vpnd",
-      "../vendor/openvpn/openvpn": "vpn/openvpn",
-      "../scripts/install_vpn_helper.sh": "vpn/install_vpn_helper.sh"
+      "../../../vpn-helper/target/release/control-plane-vpnd": "vpn/control-plane-vpnd",
+      "../../../vendor/openvpn/openvpn": "vpn/openvpn",
+      "../../../scripts/install_vpn_helper.sh": "vpn/install_vpn_helper.sh"
     },
     "icon": [
       "icons/32x32.png",

@@ -1,0 +1,13 @@
+{
+  "build": {
+    "frontendDist": "../../expo/dist",
+    "devUrl": "http://localhost:8081",
+    "beforeDevCommand": "BROWSER=none pnpm --filter @control-plane/expo exec expo start --web --port 8081",
+    "beforeBuildCommand": "pnpm --filter @control-plane/expo exec expo export --platform web"
+  },
+  "app": {
+    "security": {
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  }
+}

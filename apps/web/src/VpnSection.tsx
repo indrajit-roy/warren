@@ -3,7 +3,7 @@ import { useState } from "react";
 import { button, foot, pageHead, spacer, surface } from "./ui.css.ts";
 import * as styles from "./vpn.css.ts";
 import { AddProfile, ProfileCard } from "./VpnProfileCard.tsx";
-import type { VpnStore } from "./vpn-store.ts";
+import type { VpnStore } from "@control-plane/core/vpn-store";
 
 /** The VPN page: the title with "Add profile", errors, the "add" bar, and one row per profile. */
 export const VpnSection = observer(function VpnSection({ store }: { store: VpnStore }) {
