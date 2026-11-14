@@ -7,12 +7,18 @@ const buttonBase = style({
   borderRadius: 7,
   fontWeight: 500,
   whiteSpace: "nowrap",
+  transition: "background 0.15s, filter 0.15s, transform 0.12s",
+  // A pressed button is a little smaller, so the press has a response.
+  selectors: { "&:active:not(:disabled)": { transform: "scale(0.96)" } },
 });
 
-const brighterOnHover = { "&:hover:not(:disabled)": { filter: "brightness(1.08)" } };
+const brighterOnHover = {
+  "&:hover:not(:disabled)": { filter: "brightness(1.08)" },
+  "&:active:not(:disabled)": { filter: "brightness(0.94)" },
+};
 
 /**
- * The filled buttons. `onInset` is for a button that sits on a soft grey block.
+ * The filled buttons.
  *
  * @example
  * <button className={button.accent}>Add profile</button>
@@ -25,7 +31,6 @@ export const button = styleVariants({
       selectors: { "&:hover:not(:disabled)": { background: vars.color.fillStrong } },
     },
   ],
-  onInset: [buttonBase, { background: vars.color.surface }],
   accent: [
     buttonBase,
     { color: vars.color.onStrong, background: vars.color.accent, selectors: brighterOnHover },
@@ -39,10 +44,25 @@ export const button = styleVariants({
 /** Makes a filled button a little lower, for a button inside a line of text. */
 export const compact = style({ height: 24 });
 
+/**
+ * A text button gets a soft block in its own colour under the pointer, and a stronger one
+ * when pressed. The negative margin keeps its label in line with the text around it.
+ */
 const textButtonBase = style({
+  height: 24,
+  margin: "0 -6px",
+  padding: "0 6px",
+  borderRadius: 6,
   fontSize: 12,
   fontWeight: 500,
-  selectors: { "&:hover:not(:disabled)": { textDecoration: "underline" } },
+  transition: "background 0.15s, transform 0.12s",
+  selectors: {
+    "&:hover:not(:disabled)": { background: "color-mix(in srgb, currentColor 9%, transparent)" },
+    "&:active:not(:disabled)": {
+      background: "color-mix(in srgb, currentColor 18%, transparent)",
+      transform: "scale(0.96)",
+    },
+  },
 });
 
 /** Buttons that look like quiet text. */
@@ -62,10 +82,9 @@ const textInputBase = style({
   "::placeholder": { color: vars.color.ink3 },
 });
 
-/** Text fields with a fill and no border. `onInset` is for a field on a soft grey block. */
+/** Text fields with a fill and no border. */
 export const textInput = styleVariants({
   fill: [textInputBase, { background: vars.color.fill }],
-  onInset: [textInputBase, { background: vars.color.surface }],
 });
 
 /** Puts a small round dot before the text, in the colour of the text. */

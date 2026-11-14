@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useSharedValue, withSpring } from "react-native-reanimated";
 
 // A light part on a soft spring goes a little past its end point and comes back.
@@ -32,4 +32,31 @@ export function useSpring(target: number, spring: Spring) {
     value.set(withSpring(target, spring));
   }, [target, spring, value]);
   return value;
+}
+
+/**
+ * Follows the pointer on a `Pressable`. `grip` is 0 at rest, 0.35 with the pointer over the
+ * part, and 1 during a press. It moves with a spring, so the response feels physical.
+ *
+ * @example
+ * const { grip, pointerProps } = useGrip();
+ * <Pressable {...pointerProps} onPress={save} />
+ */
+export function useGrip() {
+  const [isHovered, setIsHovered] = useState(false);
+  const [isPressed, setIsPressed] = useState(false);
+  const grip = useSpring(isPressed ? 1 : isHovered ? 0.35 : 0, pressSpring);
+  const pointerProps = {
+    onHoverIn: () => setIsHovered(true),
+    onHoverOut: () => setIsHovered(false),
+    onPressIn: () => setIsPressed(true),
+    onPressOut: () => setIsPressed(false),
+  };
+  return { grip, pointerProps };
+}
+
+/** Gives how far a press went, 0 to 1, from a `grip` value. The pointer over the part gives 0. */
+export function pressDepth(grip: number): number {
+  "worklet";
+  return clamp01((grip - 0.35) / 0.65);
 }

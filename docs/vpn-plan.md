@@ -72,7 +72,7 @@ The helper is the trust boundary, because it runs as root.
 
 - **User changes**: a file in the user's settings folder. It keeps only the difference from the
   company list: `{ "<profile>": { "added": [...], "disabled": [...] } }`.
-- **List in use** = company list, minus disabled, plus added. A new company list keeps the user's
+- **List in use** = company list, plus added, minus disabled. A new company list keeps the user's
   changes.
 - **Rules for a domain**: lower case, valid host name, at least two labels. `*.corp.example` is
   accepted and means `corp.example`. No regex.
@@ -108,7 +108,7 @@ A "VPN" section next to the releases list (two sections, no router):
 
 - A list of profiles with status, and a Connect or Disconnect button for each.
 - For each profile, the domain list: company domains (can be turned off, not deleted) and user
-  domains (can be added and deleted). A "Reset to company list" button.
+  domains (can be added, turned off and deleted). A "Reset to company list" button.
 - An "Import profile" button (file chooser for `.ovpn`).
 - Warnings from the route guard.
 

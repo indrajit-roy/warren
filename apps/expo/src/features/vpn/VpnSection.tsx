@@ -3,6 +3,7 @@ import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { vpnStore } from "@control-plane/core/vpn-store";
 import { Button } from "../../common/Button";
+import { Collapsible } from "../../common/Collapsible";
 import { ErrorNote } from "../../common/ErrorNote";
 import { shared } from "../../common/styles";
 import { useColors } from "../../common/theme";
@@ -37,7 +38,9 @@ export const VpnSection = observer(function VpnSection() {
       {errors.map((error) => (
         <ErrorNote key={error} text={error} />
       ))}
-      {(isAdding || hasNoProfiles) && <AddProfile />}
+      <Collapsible isOpen={isAdding || hasNoProfiles}>
+        <AddProfile />
+      </Collapsible>
 
       <View style={[shared.surface, styles.list, { backgroundColor: colors.surface }]}>
         {!view && <Text style={[styles.note, { color: colors.ink3 }]}>Loading VPN profiles…</Text>}

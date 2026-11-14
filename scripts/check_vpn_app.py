@@ -134,7 +134,7 @@ def main():
         )
         send(f"eval {card(first)}.querySelector('button.vpn-add-domain-button').click()")
         wait_until(lambda: "added-by-test.example.org" in dns_table(), "the added domain is not in the DNS table")
-        assert {"name": "added-by-test.example.org", "company": False, "checked": None} in page()[first]["domains"]
+        assert {"name": "added-by-test.example.org", "company": False, "checked": True} in page()[first]["domains"]
         print("window: a domain added in the page is in the system DNS table at once")
 
         send(f"eval {card(first)}.querySelector('li.vpn-domain input[type=checkbox]').click()")

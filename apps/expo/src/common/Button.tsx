@@ -1,9 +1,13 @@
 import { Pressable, StyleSheet, Text } from "react-native";
+import Animated, { useAnimatedStyle } from "react-native-reanimated";
+import { pressDepth, useGrip } from "./motion";
 import { shared } from "./styles";
 import { useColors } from "./theme";
 
 /**
- * A button with a fill, or a quiet text button.
+ * A button with a fill, or a quiet text button. With the pointer over it, a soft layer in the
+ * colour of the label shows. During a press the layer is stronger and the button is a little
+ * smaller.
  *
  * @example
  * <Button label="Add profile" look="accent" onPress={open} />
@@ -15,15 +19,15 @@ export function Button({
   onPress,
 }: {
   label: string;
-  look?: "fill" | "onInset" | "accent" | "danger" | "text" | "textAccent" | "textDanger";
+  look?: "fill" | "accent" | "danger" | "text" | "textAccent" | "textDanger";
   disabled?: boolean;
   onPress: () => void;
 }) {
   const colors = useColors();
+  const { grip, pointerProps } = useGrip();
   const isText = look.startsWith("text");
   const background = {
     fill: colors.fill,
-    onInset: colors.surface,
     accent: colors.accent,
     danger: colors.down,
     text: undefined,
@@ -32,29 +36,52 @@ export function Button({
   }[look];
   const textColor = {
     fill: colors.ink,
-    onInset: colors.ink,
     accent: colors.onStrong,
     danger: colors.onStrong,
     text: colors.ink2,
     textAccent: colors.accent,
     textDanger: colors.down,
   }[look];
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 - pressDepth(grip.value) * 0.04 }],
+  }));
+  const layerStyle = useAnimatedStyle(() => ({ opacity: grip.value * 0.14 }));
   return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={onPress}
-      style={[
-        !isText && styles.button,
-        { backgroundColor: background, opacity: disabled ? 0.6 : 1 },
-      ]}
-    >
-      <Text style={[isText ? shared.small : styles.label, { color: textColor }]}>{label}</Text>
+    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} {...pointerProps}>
+      <Animated.View
+        style={[
+          isText ? styles.textButton : styles.button,
+          { backgroundColor: background, opacity: disabled ? 0.6 : 1 },
+          pressStyle,
+        ]}
+      >
+        {!disabled && (
+          <Animated.View
+            style={[
+              StyleSheet.absoluteFill,
+              isText ? styles.textButton : styles.button,
+              styles.layer,
+              { backgroundColor: textColor },
+              layerStyle,
+            ]}
+          />
+        )}
+        <Text style={[isText ? shared.small : styles.label, { color: textColor }]}>{label}</Text>
+      </Animated.View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   button: { height: 28, paddingHorizontal: 12, borderRadius: 7, justifyContent: "center" },
+  // The negative margin keeps the label of a text button in line with the text around it.
+  textButton: {
+    height: 24,
+    paddingHorizontal: 6,
+    marginHorizontal: -6,
+    borderRadius: 6,
+    justifyContent: "center",
+  },
+  layer: { height: "auto", paddingHorizontal: 0, marginHorizontal: 0 },
   label: { fontSize: 13, fontWeight: "500" },
 });

@@ -17,42 +17,59 @@ function chooseProfileFile(): void {
   input.click();
 }
 
-/** The "add a profile" bar: import from a Pritunl link, or from an .ovpn file (web view only). */
+/**
+ * The "add a profile" block: one line for each way to add, with the same label column as the
+ * details of a profile. A Pritunl link, or an .ovpn file (web view only).
+ */
 export const AddProfile = observer(function AddProfile() {
   const colors = useColors();
   const isImporting = vpnStore.view?.importing ?? false;
   return (
-    <View style={[shared.surface, styles.addBar, { backgroundColor: colors.surface }]}>
-      <View style={shared.line}>
-        <TextInput
-          accessibilityLabel="Pritunl link"
-          autoCapitalize="none"
-          autoCorrect={false}
-          placeholder="pritunl://vpn.example.com/ku/…"
-          placeholderTextColor={colors.ink3}
-          style={[shared.input, { backgroundColor: colors.fill, color: colors.ink }]}
-          value={vpnStore.linkDraft}
-          onChangeText={(text) => vpnStore.setLinkDraft(text)}
-          onSubmitEditing={() => void vpnStore.importLink()}
-        />
-        <Button
-          label={isImporting ? "Importing…" : "Import link"}
-          look="accent"
-          disabled={isImporting}
-          onPress={() => void vpnStore.importLink()}
-        />
-        {Platform.OS === "web" && (
-          <>
-            <Text style={[shared.small, { color: colors.ink3 }]}>or</Text>
-            <Button label="Choose an .ovpn file…" onPress={chooseProfileFile} />
-          </>
-        )}
+    <View style={[shared.surface, styles.addBlock, { backgroundColor: colors.surface }]}>
+      <View style={styles.option}>
+        <Text style={[shared.body, styles.term, { color: colors.ink3 }]}>Pritunl link</Text>
+        <View style={[shared.grow, styles.value]}>
+          <View style={shared.line}>
+            <TextInput
+              accessibilityLabel="Pritunl link"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoFocus
+              placeholder="pritunl://vpn.example.com/ku/…"
+              placeholderTextColor={colors.ink3}
+              style={[shared.input, { backgroundColor: colors.fill, color: colors.ink }]}
+              value={vpnStore.linkDraft}
+              onChangeText={(text) => vpnStore.setLinkDraft(text)}
+              onSubmitEditing={() => void vpnStore.importLink()}
+            />
+            <Button
+              label={isImporting ? "Importing…" : "Import link"}
+              look="accent"
+              disabled={isImporting}
+              onPress={() => void vpnStore.importLink()}
+            />
+          </View>
+          <Text style={[shared.small, styles.hint, { color: colors.ink3 }]}>
+            A link adds each profile that it holds, and it replaces a profile that has the same
+            name.
+          </Text>
+        </View>
       </View>
-      <Text style={[shared.small, { color: colors.ink3 }]}>
-        A link adds each profile that it holds, and it replaces a profile that has the same name.
-      </Text>
+      {Platform.OS === "web" && (
+        <View style={styles.option}>
+          <Text style={[shared.body, styles.term, { color: colors.ink3 }]}>.ovpn file</Text>
+          <Button label="Choose a file…" onPress={chooseProfileFile} />
+        </View>
+      )}
     </View>
   );
 });
 
-const styles = StyleSheet.create({ addBar: { padding: 12, gap: 8, marginBottom: 12 } });
+const styles = StyleSheet.create({
+  // 16 at the sides puts the labels in line with the names in the profile list.
+  addBlock: { paddingVertical: 12, paddingHorizontal: 16, gap: 12, marginBottom: 6 },
+  option: { flexDirection: "row", gap: 12 },
+  term: { width: 84, lineHeight: 28 },
+  value: { gap: 6 },
+  hint: { fontWeight: "400" },
+});

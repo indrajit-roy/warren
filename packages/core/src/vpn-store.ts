@@ -69,17 +69,13 @@ export function overridesAfter(domains: VpnDomain[], change: DomainChange): Doma
       break;
     case "setEnabled":
       next = domains.map((entry) =>
-        entry.source === "company" && entry.domain === change.domain
-          ? { ...entry, enabled: change.enabled }
-          : entry,
+        entry.domain === change.domain ? { ...entry, enabled: change.enabled } : entry,
       );
       break;
   }
   return {
     added: next.filter((entry) => entry.source === "user").map((entry) => entry.domain),
-    disabled: next
-      .filter((entry) => entry.source === "company" && !entry.enabled)
-      .map((entry) => entry.domain),
+    disabled: next.filter((entry) => !entry.enabled).map((entry) => entry.domain),
   };
 }
 
@@ -196,7 +192,7 @@ export class VpnStore {
     await this.send({ cmd: "import", name: file.name.replace(/\.ovpn$/i, ""), config });
   }
 
-  /** Turns a company domain on or off. */
+  /** Turns a domain on or off. A domain that is off stays in the list. */
   async setDomainEnabled(profileId: string, domain: string, enabled: boolean): Promise<void> {
     await this.changeDomains(profileId, { kind: "setEnabled", domain, enabled });
   }

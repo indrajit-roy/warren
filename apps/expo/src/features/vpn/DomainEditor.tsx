@@ -3,11 +3,15 @@ import { StyleSheet, Text, TextInput, View } from "react-native";
 import type { VpnProfile } from "@control-plane/core/vpn-store";
 import { vpnStore } from "@control-plane/core/vpn-store";
 import { Button } from "../../common/Button";
+import { Checkbox } from "../../common/Checkbox";
 import { shared } from "../../common/styles";
-import { Switch } from "../../common/Switch";
+
 import { useColors } from "../../common/theme";
 
-/** The domain editor of a profile. It shows only after a press on "Edit". */
+/**
+ * The domain editor of a profile. It shows only after a press on "Edit". Each domain has a
+ * check box that turns it on or off. A domain that the user added can also be removed.
+ */
 export const DomainEditor = observer(function DomainEditor({
   profile,
   onDone,
@@ -19,25 +23,33 @@ export const DomainEditor = observer(function DomainEditor({
   const { id } = profile;
   return (
     <View style={styles.editor}>
-      {profile.domains.map((entry) => (
-        <View key={`${entry.source}:${entry.domain}`} style={shared.line}>
-          <Text style={[shared.body, shared.grow, { color: colors.ink }]}>{entry.domain}</Text>
-          {entry.source === "company" ? (
-            <Switch
+      <View>
+        {profile.domains.map((entry) => (
+          <View key={`${entry.source}:${entry.domain}`} style={shared.line}>
+            <Checkbox
               label={`Use ${entry.domain}`}
               value={entry.enabled}
-              onColor={colors.accent}
               onChange={(enabled) => void vpnStore.setDomainEnabled(id, entry.domain, enabled)}
-            />
-          ) : (
-            <Button
-              label="Remove"
-              look="text"
-              onPress={() => void vpnStore.removeDomain(id, entry.domain)}
-            />
-          )}
-        </View>
-      ))}
+            >
+              <Text
+                numberOfLines={1}
+                style={[shared.body, { color: entry.enabled ? colors.ink : colors.ink3 }]}
+              >
+                {entry.domain}
+              </Text>
+            </Checkbox>
+            {entry.source === "company" ? (
+              <Text style={[shared.body, { color: colors.ink3 }]}>company</Text>
+            ) : (
+              <Button
+                label="Remove"
+                look="text"
+                onPress={() => void vpnStore.removeDomain(id, entry.domain)}
+              />
+            )}
+          </View>
+        ))}
+      </View>
       <View style={shared.line}>
         <TextInput
           accessibilityLabel={`New domain for ${id}`}
@@ -45,14 +57,14 @@ export const DomainEditor = observer(function DomainEditor({
           autoCorrect={false}
           placeholder="example.com"
           placeholderTextColor={colors.ink3}
-          style={[shared.input, { backgroundColor: colors.surface, color: colors.ink }]}
+          style={[shared.input, { backgroundColor: colors.fill, color: colors.ink }]}
           value={vpnStore.draftFor(id)}
           onChangeText={(text) => vpnStore.setDraft(id, text)}
           onSubmitEditing={() => void vpnStore.addDomain(id, vpnStore.draftFor(id))}
         />
         <Button
           label="Add"
-          look="onInset"
+          look="fill"
           onPress={() => void vpnStore.addDomain(id, vpnStore.draftFor(id))}
         />
       </View>
@@ -69,4 +81,4 @@ export const DomainEditor = observer(function DomainEditor({
   );
 });
 
-const styles = StyleSheet.create({ editor: { gap: 4, maxWidth: 380 } });
+const styles = StyleSheet.create({ editor: { gap: 8, maxWidth: 380 } });

@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
-import { useState } from "react";
 import { Pressable, StyleSheet } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
-import { clamp01, colorFade, pressSpring, useSpring } from "./motion";
+import { clamp01, colorFade, useGrip } from "./motion";
 
 const trackWidth = 42;
 const trackPadding = 3;
@@ -39,9 +38,7 @@ export function SwitchBody({
   /** A layer between the track and the knob, for example the red of a failed change. */
   children?: ReactNode;
 }) {
-  const [isHovered, setIsHovered] = useState(false);
-  const [isPressed, setIsPressed] = useState(false);
-  const grip = useSpring(isPressed ? 1 : isHovered ? 0.35 : 0, pressSpring);
+  const { grip, pointerProps } = useGrip();
 
   const knobStyle = useAnimatedStyle(() => {
     const travelled = clamp01(position.value);
@@ -58,10 +55,7 @@ export function SwitchBody({
       aria-checked={checked}
       aria-busy={isBusy}
       hitSlop={6}
-      onHoverIn={() => setIsHovered(true)}
-      onHoverOut={() => setIsHovered(false)}
-      onPressIn={() => setIsPressed(true)}
-      onPressOut={() => setIsPressed(false)}
+      {...pointerProps}
       onPress={onPress}
     >
       <Animated.View style={[styles.track, { backgroundColor: trackColor }, colorFade, shakeStyle]}>

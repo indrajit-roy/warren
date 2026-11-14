@@ -5,17 +5,47 @@ import { dotted, hint } from "./ui.css.ts";
 const narrow = "(max-width: 560px)";
 const oneLine = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
 
-/* The "add a profile" bar: the link field, then the file button, in one line. */
-export const addBar = style({
-  display: "flex",
-  flexWrap: "wrap",
-  alignItems: "center",
-  gap: 8,
-  marginBottom: 12,
-  padding: 12,
+/**
+ * Opens and closes its content with a slide and a fade. The content stays in the page, so the
+ * caller sets `inert` on a closed one to keep the keyboard out.
+ *
+ * @example
+ * <div className={isOpen ? reveal.open : reveal.closed} inert={!isOpen}>
+ *   <div className={revealContent}>…</div>
+ * </div>
+ */
+const revealBase = style({
+  display: "grid",
+  transition: "grid-template-rows 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s",
+  "@media": { "(prefers-reduced-motion: reduce)": { transition: "none" } },
 });
-export const addForm = style({ display: "flex", flex: "1 1 300px", gap: 6 });
-export const addHint = style([hint, { flexBasis: "100%" }]);
+export const reveal = styleVariants({
+  closed: [revealBase, { gridTemplateRows: "0fr", opacity: 0 }],
+  open: [revealBase, { gridTemplateRows: "1fr", opacity: 1 }],
+});
+export const revealContent = style({
+  minHeight: 0,
+  overflow: "hidden",
+  transition: "transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1)",
+  selectors: { [`${reveal.closed} > &`]: { transform: "translateY(-8px)" } },
+  "@media": { "(prefers-reduced-motion: reduce)": { transition: "none" } },
+});
+
+/*
+ * The "add a profile" block: one line for each way to add, with the same label column as the
+ * details of a profile.
+ */
+export const addBar = style({
+  display: "grid",
+  gridTemplateColumns: "96px minmax(0, 1fr)",
+  gap: "12px 12px",
+  marginBottom: 12,
+  padding: "12px 16px",
+  fontSize: 12.5,
+  "@media": { [narrow]: { gridTemplateColumns: "1fr", gap: 2 } },
+});
+export const addForm = style({ display: "flex", gap: 6 });
+export const addHint = style([hint, { marginTop: 6 }]);
 
 /* The profile list: one surface, with no lines between the rows. */
 export const list = style({ padding: 6 });
@@ -36,13 +66,17 @@ const grid = style({
 
 export const columns = style([grid, { height: 26, fontSize: 11.5, color: vars.color.ink3 }]);
 
-const rowBase = style([grid, { minHeight: 42, cursor: "pointer" }]);
-
-/** The row of a profile. An open row joins the details block below it. */
-export const row = styleVariants({
-  closed: [rowBase, { borderRadius: 7, ":hover": { background: vars.color.inset } }],
-  open: [rowBase, { borderRadius: "7px 7px 0 0", background: vars.color.inset }],
+/**
+ * One profile: its row and, when open, its details. The grey block shows only with the pointer
+ * over the profile, or while the keyboard is in it. An open profile has no grey of its own.
+ */
+export const profile = style({
+  borderRadius: 7,
+  transition: "background 0.15s",
+  selectors: { "&:hover, &:focus-within": { background: vars.color.inset } },
 });
+
+export const row = style([grid, { minHeight: 42, cursor: "pointer" }]);
 
 export const wideOnly = style({ "@media": { [narrow]: { display: "none" } } });
 
@@ -152,41 +186,48 @@ export const detailToggle = style({
   selectors: { '&[aria-expanded="true"]::before': { transform: "rotate(45deg)" } },
 });
 
-/* The open part of a profile: one quiet block that belongs to its row. */
+/* The open part of a profile. It belongs to the row above it. */
 export const detail = style({
   display: "grid",
   gridTemplateColumns: "96px minmax(0, 1fr)",
-  gap: "6px 12px",
-  marginBottom: 6,
-  padding: "4px 10px 12px",
-  borderRadius: "0 0 7px 7px",
+  gap: "12px 12px",
+  padding: "6px 10px 12px",
   fontSize: 12.5,
-  background: vars.color.inset,
   "@media": { [narrow]: { gridTemplateColumns: "1fr", gap: 2 } },
 });
+/* Each line of the details is 28 high, so a label is level with the first line of its value. */
 export const term = style({
+  lineHeight: "28px",
   color: vars.color.ink3,
   "@media": { [narrow]: { marginTop: 6 } },
 });
-export const value = style({ minWidth: 0, color: vars.color.ink2 });
+export const value = style({
+  minWidth: 0,
+  minHeight: 28,
+  padding: "4px 0",
+  lineHeight: "20px",
+  color: vars.color.ink2,
+});
 export const faint = style({ color: vars.color.ink3 });
-export const afterText = style({ marginLeft: 8 });
+/** For a text button after a sentence. `&&` makes it stronger than the margin of the button. */
+export const afterText = style({ selectors: { "&&": { margin: "-2px -6px -2px 8px" } } });
 export const warnings = style({ color: vars.color.down });
 
 export const acts = style({
   display: "flex",
   flexWrap: "wrap",
   alignItems: "center",
-  gap: "6px 12px",
+  gap: "6px 14px",
+  padding: 0,
 });
 
 /* The domain editor. It shows only after a click on "Edit". */
-export const editor = style({ display: "grid", gap: 2, maxWidth: 380 });
+export const editor = style({ display: "grid", gap: 8, maxWidth: 380, margin: "-4px 0" });
 export const domain = style({
   display: "flex",
   alignItems: "center",
   gap: 8,
-  minHeight: 24,
+  minHeight: 28,
   color: vars.color.ink,
 });
 export const domainLabel = style({
@@ -195,11 +236,49 @@ export const domainLabel = style({
   alignItems: "center",
   gap: 8,
   minWidth: 0,
+  minHeight: 28,
   cursor: "pointer",
 });
-export const domainName = style({ overflowWrap: "anywhere" });
-/** A domain of the user has no checkbox, so it gets the same left space. */
-export const ownDomainName = style([domainName, { flex: 1, minWidth: 0, paddingLeft: 21 }]);
-export const checkbox = style({ width: 13, height: 13, margin: 0, accentColor: vars.color.accent });
+
+/**
+ * A small check box that turns one domain on or off. A switch is too large for a dense list.
+ * It is a real `<input type="checkbox">`, drawn by this style.
+ */
+export const checkbox = style({
+  appearance: "none",
+  display: "grid",
+  flex: "none",
+  placeContent: "center",
+  width: 16,
+  height: 16,
+  margin: 0,
+  border: `1.5px solid ${vars.color.ink3}`,
+  borderRadius: 5,
+  cursor: "pointer",
+  transition: "background 0.16s, border-color 0.16s, transform 0.12s",
+  // Two sides of a small box, turned 45 degrees, make the check mark.
+  "::after": {
+    content: '""',
+    width: 4,
+    height: 8,
+    marginTop: -2,
+    borderRight: `1.75px solid ${vars.color.onStrong}`,
+    borderBottom: `1.75px solid ${vars.color.onStrong}`,
+    transform: "rotate(45deg) scale(0)",
+    transition: `transform 0.2s ${overshoot}`,
+  },
+  selectors: {
+    "&:hover": { borderColor: vars.color.ink2 },
+    "&:active": { transform: "scale(0.88)" },
+    "&:checked": { borderColor: vars.color.accent, background: vars.color.accent },
+    "&:checked::after": { transform: "rotate(45deg) scale(1)" },
+  },
+});
+/** The name of a domain. It is faint when its check box is off. */
+export const domainName = style({
+  overflowWrap: "anywhere",
+  transition: "color 0.16s",
+  selectors: { [`${checkbox}:not(:checked) + &`]: { color: vars.color.ink3 } },
+});
 export const tag = style({ fontSize: 11.5, color: vars.color.ink3 });
-export const addDomain = style({ display: "flex", gap: 6, margin: "4px 0 2px" });
+export const addDomain = style({ display: "flex", gap: 6 });

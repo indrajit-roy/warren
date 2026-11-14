@@ -54,7 +54,7 @@ struct ProfileOverrides {
     /// Domains that the user added.
     #[serde(default)]
     added: Vec<String>,
-    /// Company domains that the user turned off.
+    /// Domains that the user turned off: company domains, or domains that the user added.
     #[serde(default)]
     disabled: Vec<String>,
 }
@@ -159,7 +159,7 @@ fn domain_entries(company: &[String], overrides: &ProfileOverrides) -> Vec<Domai
         .map(|domain| DomainEntry {
             domain: domain.clone(),
             source: Source::User,
-            enabled: true,
+            enabled: !overrides.disabled.contains(domain),
         });
     company_entries.chain(user_entries).collect()
 }
@@ -744,6 +744,21 @@ mod tests {
                 ("a.corp.com", Source::Company, true),
                 ("b.corp.com", Source::Company, false),
                 ("mine.dev", Source::User, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_user_can_turn_off_a_domain_that_the_user_added() {
+        let overrides = ProfileOverrides {
+            added: vec!["mine.dev".to_owned(), "other.dev".to_owned()],
+            disabled: vec!["mine.dev".to_owned()],
+        };
+        assert_eq!(
+            names(&domain_entries(&[], &overrides)),
+            [
+                ("mine.dev", Source::User, false),
+                ("other.dev", Source::User, true),
             ]
         );
     }

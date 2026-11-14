@@ -21,7 +21,7 @@ const statusLabels: Record<VpnProfile["status"]["kind"], string> = {
   failed: "Failed",
 };
 
-/** The "add a profile" bar: import from a Pritunl link, or from an .ovpn file. */
+/** The "add a profile" block: import from a Pritunl link, or from an .ovpn file. */
 export const AddProfile = observer(function AddProfile({ store }: { store: VpnStore }) {
   const linkId = useId();
   const hintId = useId();
@@ -30,55 +30,63 @@ export const AddProfile = observer(function AddProfile({ store }: { store: VpnSt
 
   return (
     <section className={`${surface} ${styles.addBar}`} aria-label="Add a profile">
-      <form
-        className={styles.addForm}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void store.importLink();
-        }}
-      >
-        <label htmlFor={linkId} className={visuallyHidden}>
-          Pritunl link
-        </label>
-        <input
-          id={linkId}
-          className={textInput.fill}
-          type="text"
-          placeholder="pritunl://vpn.example.com/ku/…"
-          autoComplete="off"
-          spellCheck={false}
-          aria-describedby={hintId}
-          value={store.linkDraft}
-          onChange={(event) => store.setLinkDraft(event.currentTarget.value)}
-        />
-        <button type="submit" className={button.accent} disabled={isImporting}>
-          {isImporting ? "Importing…" : "Import link"}
+      <label htmlFor={linkId} className={styles.term}>
+        Pritunl link
+      </label>
+      <div>
+        <form
+          className={styles.addForm}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void store.importLink();
+          }}
+        >
+          <input
+            id={linkId}
+            className={textInput.fill}
+            type="text"
+            placeholder="pritunl://vpn.example.com/ku/…"
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby={hintId}
+            value={store.linkDraft}
+            onChange={(event) => store.setLinkDraft(event.currentTarget.value)}
+          />
+          <button type="submit" className={button.accent} disabled={isImporting}>
+            {isImporting ? "Importing…" : "Import link"}
+          </button>
+        </form>
+        <p id={hintId} className={styles.addHint}>
+          A link adds each profile that it holds, and it replaces a profile that has the same name.
+        </p>
+      </div>
+
+      <span className={styles.term}>.ovpn file</span>
+      <div>
+        <button type="button" className={button.fill} onClick={() => fileInput.current?.click()}>
+          Choose a file…
         </button>
-      </form>
-      <span className={styles.faint}>or</span>
-      <button type="button" className={button.fill} onClick={() => fileInput.current?.click()}>
-        Choose an .ovpn file…
-      </button>
-      <input
-        ref={fileInput}
-        type="file"
-        accept=".ovpn"
-        hidden
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          // Reset so choosing the same file again fires change again.
-          event.currentTarget.value = "";
-          if (file) void store.importProfile(file);
-        }}
-      />
-      <p id={hintId} className={styles.addHint}>
-        A link adds each profile that it holds, and it replaces a profile that has the same name.
-      </p>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".ovpn"
+          hidden
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            // Reset so choosing the same file again fires change again.
+            event.currentTarget.value = "";
+            if (file) void store.importProfile(file);
+          }}
+        />
+      </div>
     </section>
   );
 });
 
-/** The domain editor of a profile. It shows only after a click on "Edit". */
+/**
+ * The domain editor of a profile. It shows only after a click on "Edit". Each domain has a
+ * check box that turns it on or off. A domain that the user added can also be removed.
+ */
 export const DomainEditor = observer(function DomainEditor({
   store,
   profile,
@@ -96,33 +104,28 @@ export const DomainEditor = observer(function DomainEditor({
       <ul aria-label={`Domains of ${id}`}>
         {profile.domains.map((entry) => (
           <li key={`${entry.source}:${entry.domain}`} className={`${styles.domain} vpn-domain`}>
+            <label className={styles.domainLabel}>
+              <input
+                type="checkbox"
+                className={styles.checkbox}
+                checked={entry.enabled}
+                onChange={(event) =>
+                  void store.setDomainEnabled(id, entry.domain, event.currentTarget.checked)
+                }
+              />
+              <span className={`${styles.domainName} vpn-domain-name`}>{entry.domain}</span>
+            </label>
             {entry.source === "company" ? (
-              <>
-                <label className={styles.domainLabel}>
-                  <input
-                    type="checkbox"
-                    className={styles.checkbox}
-                    checked={entry.enabled}
-                    onChange={(event) =>
-                      void store.setDomainEnabled(id, entry.domain, event.currentTarget.checked)
-                    }
-                  />
-                  <span className={`${styles.domainName} vpn-domain-name`}>{entry.domain}</span>
-                </label>
-                <span className={`${styles.tag} vpn-tag`}>company</span>
-              </>
+              <span className={`${styles.tag} vpn-tag`}>company</span>
             ) : (
-              <>
-                <span className={`${styles.ownDomainName} vpn-domain-name`}>{entry.domain}</span>
-                <button
-                  type="button"
-                  className={textButton.quiet}
-                  aria-label={`Remove ${entry.domain}`}
-                  onClick={() => void store.removeDomain(id, entry.domain)}
-                >
-                  Remove
-                </button>
-              </>
+              <button
+                type="button"
+                className={textButton.quiet}
+                aria-label={`Remove ${entry.domain}`}
+                onClick={() => void store.removeDomain(id, entry.domain)}
+              >
+                Remove
+              </button>
             )}
           </li>
         ))}
@@ -140,7 +143,7 @@ export const DomainEditor = observer(function DomainEditor({
         </label>
         <input
           id={inputId}
-          className={`${textInput.onInset} vpn-domain-input`}
+          className={`${textInput.fill} vpn-domain-input`}
           type="text"
           placeholder="example.com"
           autoComplete="off"
@@ -148,7 +151,7 @@ export const DomainEditor = observer(function DomainEditor({
           value={store.draftFor(id)}
           onChange={(event) => store.setDraft(id, event.currentTarget.value)}
         />
-        <button type="submit" className={`${button.onInset} vpn-add-domain-button`}>
+        <button type="submit" className={`${button.fill} vpn-add-domain-button`}>
           Add
         </button>
       </form>
@@ -234,12 +237,13 @@ export const ProfileCard = observer(function ProfileCard({
   const knobRef = useKnobMotion(status.kind === "connecting");
 
   return (
-    <article className="vpn-profile" aria-labelledby={headingId} data-profile={id}>
+    <article
+      className={`${styles.profile} vpn-profile`}
+      aria-labelledby={headingId}
+      data-profile={id}
+    >
       {/* A click anywhere on the row opens it. Keyboard users use the arrow button. */}
-      <div
-        className={`${isOpen ? styles.row.open : styles.row.closed} vpn-row`}
-        onClick={() => setIsOpen(!isOpen)}
-      >
+      <div className={`${styles.row} vpn-row`} onClick={() => setIsOpen(!isOpen)}>
         <div className={styles.who}>
           <h3 id={headingId} className={styles.name}>
             {id}
@@ -322,7 +326,7 @@ export const ProfileCard = observer(function ProfileCard({
                 <span>Remove this profile and its saved keys?</span>
                 <button
                   type="button"
-                  className={`${button.onInset} ${compact}`}
+                  className={`${button.fill} ${compact}`}
                   onClick={() => store.askRemoval(undefined)}
                 >
                   Cancel

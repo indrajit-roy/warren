@@ -1,5 +1,5 @@
 import { observer } from "mobx-react-lite";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { button, foot, pageHead, spacer, surface } from "./ui.css.ts";
 import * as styles from "./vpn.css.ts";
 import { AddProfile, ProfileCard } from "./VpnProfileCard.tsx";
@@ -10,6 +10,12 @@ export const VpnSection = observer(function VpnSection({ store }: { store: VpnSt
   const [isAdding, setIsAdding] = useState(false);
   const { view } = store;
   const hasNoProfiles = view?.profiles.length === 0;
+  const addBlock = useRef<HTMLDivElement>(null);
+
+  // After a click on "Add profile", the link field is ready for typing.
+  useEffect(() => {
+    if (isAdding) addBlock.current?.querySelector("input")?.focus({ preventScroll: true });
+  }, [isAdding]);
 
   return (
     <section className="vpn" aria-labelledby="vpn-heading">
@@ -30,7 +36,15 @@ export const VpnSection = observer(function VpnSection({ store }: { store: VpnSt
 
       {view?.error && <p role="alert">{view.error}</p>}
       {store.commandError && <p role="alert">VPN command failed: {store.commandError}</p>}
-      {(isAdding || hasNoProfiles) && <AddProfile store={store} />}
+      <div
+        ref={addBlock}
+        className={isAdding || hasNoProfiles ? styles.reveal.open : styles.reveal.closed}
+        inert={!(isAdding || hasNoProfiles)}
+      >
+        <div className={styles.revealContent}>
+          <AddProfile store={store} />
+        </div>
+      </div>
 
       <div className={`${surface} ${styles.list}`}>
         <div className={styles.columns} aria-hidden="true">
