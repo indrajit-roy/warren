@@ -1,17 +1,23 @@
 import { observer } from "mobx-react-lite";
+import { themeToggle } from "./App.css.ts";
 import type { ThemeStore } from "./theme-store.ts";
+import { visuallyHidden } from "./ui.css.ts";
 
-/** Button that asks the core to switch theme. Disabled until the first theme is known. */
+/** Icon button that asks the core to switch theme. Disabled until the first theme is known. */
 export const ThemeToggle = observer(function ThemeToggle({ store }: { store: ThemeStore }) {
   const isDark = store.theme === "dark";
+  const label = isDark ? "Switch to light mode" : "Switch to dark mode";
   return (
     <button
       type="button"
+      className={`${themeToggle} theme-toggle`}
+      title={label}
       aria-pressed={isDark}
       disabled={store.theme === undefined}
       onClick={() => void store.toggle()}
     >
-      {isDark ? "Switch to light mode" : "Switch to dark mode"}
+      {/* The icon comes from CSS, so the text of the button is only this label. */}
+      <span className={visuallyHidden}>{label}</span>
     </button>
   );
 });

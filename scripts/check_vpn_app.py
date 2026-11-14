@@ -106,6 +106,9 @@ def main():
         for name, path in ((first, first_file), (second, second_file)):
             with open(os.path.expanduser(path)) as file:
                 send("vpn " + json.dumps({"cmd": "import", "name": name, "config": file.read()}))
+        # The domain list of a profile shows only after the row is open and "Edit" is clicked.
+        send(f"eval {card(first)}.querySelector('.vpn-row').click()")
+        send(f"eval {card(first)}.querySelector('button.vpn-edit').click()")
         cards = page()
         assert set(cards) >= {first, second}, cards
         assert cards[first]["status"] == "Off" and cards[first]["domains"] == [

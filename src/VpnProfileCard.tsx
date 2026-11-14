@@ -1,159 +1,122 @@
 import { observer } from "mobx-react-lite";
-import { useId, useRef } from "react";
-import type { VpnProfile, VpnStatus, VpnStore } from "./vpn-store.ts";
+import { useId, useRef, useState } from "react";
+import {
+  button,
+  compact,
+  surface,
+  textButton,
+  textInput,
+  spacer,
+  visuallyHidden,
+} from "./ui.css.ts";
+import * as styles from "./vpn.css.ts";
+import type { VpnProfile, VpnStore } from "./vpn-store.ts";
 
-/**
- * Turns a profile status into the text to show.
- *
- * @example
- * describeStatus({ kind: "failed", reason: "Auth failed" }); // "Failed: Auth failed"
- */
-function describeStatus(status: VpnStatus): string {
-  switch (status.kind) {
-    case "off":
-      return "Off";
-    case "connecting":
-      return "Connecting…";
-    case "connected":
-      return "Connected";
-    case "failed":
-      return `Failed: ${status.reason}`;
-  }
-}
+// The plain class names in this file ("vpn-row", "vpn-status", …) are hooks for
+// scripts/check_vpn_app.py. The look comes from the vanilla-extract classes.
+const statusLabels: Record<VpnProfile["status"]["kind"], string> = {
+  off: "Off",
+  connecting: "Connecting…",
+  connected: "Connected",
+  failed: "Failed",
+};
 
-/** The "Add a profile" panel: import from a Pritunl link, or from an .ovpn file. */
+/** The "add a profile" bar: import from a Pritunl link, or from an .ovpn file. */
 export const AddProfile = observer(function AddProfile({ store }: { store: VpnStore }) {
-  const headingId = useId();
   const linkId = useId();
   const hintId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const isImporting = store.view?.importing ?? false;
 
   return (
-    <section className="vpn-add" aria-labelledby={headingId}>
-      <h3 id={headingId}>Add a profile</h3>
-
+    <section className={`${surface} ${styles.addBar}`} aria-label="Add a profile">
       <form
-        className="vpn-add-way"
+        className={styles.addForm}
         onSubmit={(event) => {
           event.preventDefault();
           void store.importLink();
         }}
       >
-        <label htmlFor={linkId}>From a Pritunl link</label>
-        <div className="vpn-row">
-          <input
-            id={linkId}
-            className="vpn-text-input"
-            type="text"
-            placeholder="pritunl://vpn.example.com/ku/…"
-            autoComplete="off"
-            spellCheck={false}
-            aria-describedby={hintId}
-            value={store.linkDraft}
-            onChange={(event) => store.setLinkDraft(event.currentTarget.value)}
-          />
-          <button type="submit" className="button-primary" disabled={isImporting}>
-            {isImporting ? "Importing…" : "Import"}
-          </button>
-        </div>
-        <p id={hintId} className="vpn-hint">
-          Paste the temporary profile link from your Pritunl page. It adds each profile of the link,
-          and it replaces a profile that has the same name.
-        </p>
+        <label htmlFor={linkId} className={visuallyHidden}>
+          Pritunl link
+        </label>
+        <input
+          id={linkId}
+          className={textInput.fill}
+          type="text"
+          placeholder="pritunl://vpn.example.com/ku/…"
+          autoComplete="off"
+          spellCheck={false}
+          aria-describedby={hintId}
+          value={store.linkDraft}
+          onChange={(event) => store.setLinkDraft(event.currentTarget.value)}
+        />
+        <button type="submit" className={button.accent} disabled={isImporting}>
+          {isImporting ? "Importing…" : "Import link"}
+        </button>
       </form>
-
-      <div className="vpn-add-way">
-        <span>From a file</span>
-        <div className="vpn-row">
-          <button type="button" onClick={() => fileInput.current?.click()}>
-            Choose an .ovpn file…
-          </button>
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".ovpn"
-            hidden
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              // Reset so choosing the same file again fires change again.
-              event.currentTarget.value = "";
-              if (file) void store.importProfile(file);
-            }}
-          />
-        </div>
-      </div>
+      <span className={styles.faint}>or</span>
+      <button type="button" className={button.fill} onClick={() => fileInput.current?.click()}>
+        Choose an .ovpn file…
+      </button>
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".ovpn"
+        hidden
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          // Reset so choosing the same file again fires change again.
+          event.currentTarget.value = "";
+          if (file) void store.importProfile(file);
+        }}
+      />
+      <p id={hintId} className={styles.addHint}>
+        A link adds each profile that it holds, and it replaces a profile that has the same name.
+      </p>
     </section>
   );
 });
 
-/** One profile: name, status, connect button, DNS servers, warnings, the domain list and removal. */
-export const ProfileCard = observer(function ProfileCard({
+/** The domain editor of a profile. It shows only after a click on "Edit". */
+export const DomainEditor = observer(function DomainEditor({
   store,
   profile,
+  onDone,
 }: {
   store: VpnStore;
   profile: VpnProfile;
+  onDone: () => void;
 }) {
-  const headingId = useId();
   const inputId = useId();
-  const { id, status } = profile;
-  const isActive = status.kind === "connecting" || status.kind === "connected";
+  const { id } = profile;
 
   return (
-    <article className="vpn-profile" aria-labelledby={headingId} data-profile={id}>
-      <div className="vpn-profile-header">
-        <h3 id={headingId}>{id}</h3>
-        <span className={`vpn-status vpn-status-${status.kind}`} role="status">
-          {describeStatus(status)}
-        </span>
-        <button
-          type="button"
-          className={`vpn-connect ${isActive ? "" : "button-primary"}`}
-          onClick={() => void (isActive ? store.disconnect(id) : store.connect(id))}
-        >
-          {isActive ? "Disconnect" : "Connect"}
-        </button>
-      </div>
-
-      {status.kind === "connected" && profile.dnsServers.length > 0 && (
-        <p className="vpn-dns">DNS servers: {profile.dnsServers.join(", ")}</p>
-      )}
-
-      {profile.skippedRoutes.length > 0 && (
-        <ul className="vpn-warnings" aria-label="Skipped routes">
-          {profile.skippedRoutes.map((warning) => (
-            <li key={warning}>{warning}</li>
-          ))}
-        </ul>
-      )}
-
-      <h4 className="vpn-label">Domains that use this VPN</h4>
-      {profile.domains.length === 0 && (
-        <p className="vpn-hint">No domains yet. Add one, or no name uses this VPN.</p>
-      )}
-      <ul className="vpn-domains" aria-label={`Domains of ${id}`}>
+    <div className={styles.editor}>
+      <ul aria-label={`Domains of ${id}`}>
         {profile.domains.map((entry) => (
-          <li key={`${entry.source}:${entry.domain}`} className="vpn-domain">
+          <li key={`${entry.source}:${entry.domain}`} className={`${styles.domain} vpn-domain`}>
             {entry.source === "company" ? (
               <>
-                <label>
+                <label className={styles.domainLabel}>
                   <input
                     type="checkbox"
+                    className={styles.checkbox}
                     checked={entry.enabled}
                     onChange={(event) =>
                       void store.setDomainEnabled(id, entry.domain, event.currentTarget.checked)
                     }
                   />
-                  <span className="vpn-domain-name">{entry.domain}</span>
+                  <span className={`${styles.domainName} vpn-domain-name`}>{entry.domain}</span>
                 </label>
-                <span className="vpn-tag">company</span>
+                <span className={`${styles.tag} vpn-tag`}>company</span>
               </>
             ) : (
               <>
-                <span className="vpn-domain-name">{entry.domain}</span>
+                <span className={`${styles.ownDomainName} vpn-domain-name`}>{entry.domain}</span>
                 <button
                   type="button"
+                  className={textButton.quiet}
                   aria-label={`Remove ${entry.domain}`}
                   onClick={() => void store.removeDomain(id, entry.domain)}
                 >
@@ -166,18 +129,18 @@ export const ProfileCard = observer(function ProfileCard({
       </ul>
 
       <form
-        className="vpn-add-domain"
+        className={styles.addDomain}
         onSubmit={(event) => {
           event.preventDefault();
           void store.addDomain(id, store.draftFor(id));
         }}
       >
-        <label htmlFor={inputId} className="visually-hidden">
+        <label htmlFor={inputId} className={visuallyHidden}>
           New domain for {id}
         </label>
         <input
           id={inputId}
-          className="vpn-domain-input vpn-text-input"
+          className={`${textInput.onInset} vpn-domain-input`}
           type="text"
           placeholder="example.com"
           autoComplete="off"
@@ -185,41 +148,165 @@ export const ProfileCard = observer(function ProfileCard({
           value={store.draftFor(id)}
           onChange={(event) => store.setDraft(id, event.currentTarget.value)}
         />
-        <button type="submit" className="vpn-add-domain-button">
-          Add domain
+        <button type="submit" className={`${button.onInset} vpn-add-domain-button`}>
+          Add
         </button>
       </form>
 
-      <div className="vpn-profile-footer">
-        <button type="button" className="vpn-reset" onClick={() => void store.resetDomains(id)}>
+      <div className={styles.acts}>
+        <button
+          type="button"
+          className={`${textButton.quiet} vpn-reset`}
+          onClick={() => void store.resetDomains(id)}
+        >
           Reset to company list
         </button>
-        {store.removalAsked === id ? (
-          <div className="vpn-row" role="group" aria-label={`Remove ${id}?`}>
-            <span>Remove {id} and its saved keys?</span>
-            <button type="button" onClick={() => store.askRemoval(undefined)}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="button-danger vpn-remove-confirm"
-              onClick={() => void store.removeProfile(id)}
-            >
-              Remove
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="button-danger vpn-remove"
-            disabled={isActive}
-            title={isActive ? "Disconnect before you remove this profile" : undefined}
-            onClick={() => store.askRemoval(id)}
-          >
-            Remove profile
-          </button>
-        )}
+        <span className={spacer} />
+        <button type="button" className={textButton.accent} onClick={onDone}>
+          Done
+        </button>
       </div>
+    </div>
+  );
+});
+
+/**
+ * One profile: a row with the name, status, DNS servers and the connect switch. A click on the
+ * row opens the details: skipped routes, the domains (quiet text until "Edit") and removal.
+ */
+export const ProfileCard = observer(function ProfileCard({
+  store,
+  profile,
+}: {
+  store: VpnStore;
+  profile: VpnProfile;
+}) {
+  const headingId = useId();
+  const detailId = useId();
+  const [isOpen, setIsOpen] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const { id, status } = profile;
+  const isActive = status.kind === "connecting" || status.kind === "connected";
+  const enabledDomains = profile.domains.filter((entry) => entry.enabled);
+  const offCount = profile.domains.length - enabledDomains.length;
+  const switchLook = status.kind === "connecting" ? "busy" : isActive ? "on" : "off";
+
+  return (
+    <article className="vpn-profile" aria-labelledby={headingId} data-profile={id}>
+      {/* A click anywhere on the row opens it. Keyboard users use the arrow button. */}
+      <div
+        className={`${isOpen ? styles.row.open : styles.row.closed} vpn-row`}
+        onClick={() => setIsOpen(!isOpen)}
+      >
+        <div className={styles.who}>
+          <h3 id={headingId} className={styles.name}>
+            {id}
+          </h3>
+          {status.kind === "failed" && <p className={styles.reason}>{status.reason}</p>}
+        </div>
+        <span className={`${styles.status[status.kind]} vpn-status`} role="status">
+          {statusLabels[status.kind]}
+        </span>
+        <span className={styles.dns}>
+          {status.kind === "connected" && profile.dnsServers.length > 0
+            ? profile.dnsServers.join(", ")
+            : "—"}
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isActive}
+          aria-label={`${id} VPN`}
+          className={`${styles.connectSwitch[switchLook]} vpn-connect`}
+          onClick={(event) => {
+            event.stopPropagation();
+            void (isActive ? store.disconnect(id) : store.connect(id));
+          }}
+        />
+        <button
+          type="button"
+          className={styles.detailToggle}
+          aria-expanded={isOpen}
+          aria-controls={detailId}
+          aria-label={`Details of ${id}`}
+        />
+      </div>
+
+      {isOpen && (
+        <dl className={styles.detail} id={detailId}>
+          {profile.skippedRoutes.length > 0 && (
+            <>
+              <dt className={styles.term}>Skipped routes</dt>
+              <dd className={styles.value}>
+                <ul className={styles.warnings}>
+                  {profile.skippedRoutes.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              </dd>
+            </>
+          )}
+
+          <dt className={styles.term}>Domains</dt>
+          <dd className={styles.value}>
+            {isEditing ? (
+              <DomainEditor store={store} profile={profile} onDone={() => setIsEditing(false)} />
+            ) : (
+              <>
+                {enabledDomains.length > 0 ? (
+                  enabledDomains.map((entry) => entry.domain).join(", ")
+                ) : (
+                  <span className={styles.faint}>None. No name uses this VPN.</span>
+                )}
+                {offCount > 0 && <span className={styles.faint}> · {offCount} off</span>}
+                <button
+                  type="button"
+                  className={`${textButton.accent} ${styles.afterText} vpn-edit`}
+                  aria-label={`Edit the domains of ${id}`}
+                  onClick={() => setIsEditing(true)}
+                >
+                  Edit
+                </button>
+              </>
+            )}
+          </dd>
+
+          <dt className={styles.term}>Profile</dt>
+          <dd className={`${styles.value} ${styles.acts}`}>
+            {store.removalAsked === id ? (
+              <>
+                <span>Remove this profile and its saved keys?</span>
+                <button
+                  type="button"
+                  className={`${button.onInset} ${compact}`}
+                  onClick={() => store.askRemoval(undefined)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={`${button.danger} ${compact}`}
+                  onClick={() => void store.removeProfile(id)}
+                >
+                  Remove
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={textButton.danger}
+                  disabled={isActive}
+                  onClick={() => store.askRemoval(id)}
+                >
+                  Remove profile
+                </button>
+                {isActive && <span className={styles.faint}>Disconnect first.</span>}
+              </>
+            )}
+          </dd>
+        </dl>
+      )}
     </article>
   );
 });

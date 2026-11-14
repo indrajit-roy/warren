@@ -20,15 +20,15 @@ APP_BINARY = os.path.join(
 THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.controlplane.mvp/theme")
 REPORT_SCRIPT = (
     "window.__TAURI_INTERNALS__.invoke('report', {text: JSON.stringify({"
-    "button: document.querySelector('header button')?.textContent ?? null,"
-    "pressed: document.querySelector('header button')?.getAttribute('aria-pressed') ?? null,"
+    "button: document.querySelector('.theme-toggle')?.textContent ?? null,"
+    "pressed: document.querySelector('.theme-toggle')?.getAttribute('aria-pressed') ?? null,"
     "releases: document.querySelectorAll('.release-list li').length,"
     "firstRelease: document.querySelector('.release-list li')?.textContent ?? null,"
     "alert: document.querySelector('.releases [role=alert], .app > [role=alert]')?.textContent ?? null,"
     "pageIsDark: matchMedia('(prefers-color-scheme: dark)').matches,"
     "background: getComputedStyle(document.body).backgroundColor})})"
 )
-CLICK_TOGGLE_SCRIPT = "document.querySelector('header button').click()"
+CLICK_TOGGLE_SCRIPT = "document.querySelector('.theme-toggle').click()"
 
 
 def window_process_ids(tray_pid):

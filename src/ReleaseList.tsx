@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Release } from "./releases.ts";
+import * as styles from "./releases.css.ts";
 import { releasesQuery } from "./releases.ts";
+import { button, pageHead, spacer, surface } from "./ui.css.ts";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
@@ -26,9 +28,15 @@ export function ReleaseList() {
 
   return (
     <section className="releases" aria-labelledby="releases-heading">
-      <div className="releases-header">
+      <div className={pageHead}>
         <h2 id="releases-heading">Tauri releases</h2>
-        <button type="button" onClick={() => void refetch()} disabled={isFetching}>
+        <span className={spacer} />
+        <button
+          type="button"
+          className={button.fill}
+          onClick={() => void refetch()}
+          disabled={isFetching}
+        >
           {isFetching ? "Refreshing…" : "Refresh"}
         </button>
       </div>
@@ -37,14 +45,14 @@ export function ReleaseList() {
       {error && <p role="alert">Could not load releases: {error.message}</p>}
       {data && data.length === 0 && <p>No releases found.</p>}
       {data && data.length > 0 && (
-        <ul className="release-list">
+        <ul className={`${surface} ${styles.list} release-list`}>
           {data.map((release) => {
             const { title, published } = describeRelease(release);
             return (
-              <li key={release.id}>
-                <span className="release-title">{title}</span>
-                <code>{release.tag_name}</code>
-                <span className="release-date">{published}</span>
+              <li key={release.id} className={styles.item}>
+                <span className={styles.title}>{title}</span>
+                <code className={styles.meta}>{release.tag_name}</code>
+                <span className={styles.meta}>{published}</span>
               </li>
             );
           })}
