@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "profiles": {
+    "Staging-Server": { "domains": ["stag.smallcase.com"] },
+    "Util-Server": { "domains": ["util.smallcase.com"] }
+  }
+}

@@ -1,0 +1,149 @@
+//! The window process. It holds the main window and its web view, and nothing else.
+//!
+//! The tray process starts it when the user opens the window. When the window closes, this
+//! process ends, so the system takes back all the memory of the web view.
+
+use std::{
+    io::{BufRead, Write},
+    sync::Mutex,
+};
+
+use tauri::{AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindowBuilder};
+
+use crate::protocol::Message;
+
+const MAIN_WINDOW: &str = "main";
+const THEME_CHANGED_EVENT: &str = "theme-changed";
+const VPN_CHANGED_EVENT: &str = "vpn-changed";
+
+/// The theme that the window shows now.
+struct WindowState {
+    theme: Mutex<Theme>,
+    /// The last VPN view from the tray process, or null before the first one.
+    vpn: Mutex<serde_json::Value>,
+}
+
+/// Makes `theme` the theme of the window and tells the web page about it.
+fn apply_theme(app: &AppHandle, theme: Theme) {
+    *app.state::<WindowState>().theme.lock().unwrap() = theme;
+    app.set_theme(Some(theme));
+    let _ = app.emit(THEME_CHANGED_EVENT, theme);
+}
+
+/// Gives the current theme to the web page. The result is "light" or "dark".
+#[tauri::command]
+fn get_theme(state: tauri::State<WindowState>) -> Theme {
+    *state.theme.lock().unwrap()
+}
+
+/// Changes light to dark or dark to light, tells the tray process, and gives the new theme.
+#[tauri::command]
+fn toggle_theme(app: AppHandle) -> Theme {
+    let current = *app.state::<WindowState>().theme.lock().unwrap();
+    let next = if current == Theme::Dark {
+        Theme::Light
+    } else {
+        Theme::Dark
+    };
+    apply_theme(&app, next);
+    let mut tray = std::io::stdout().lock();
+    let _ = writeln!(tray, "{}", Message::Theme(next)).and_then(|()| tray.flush());
+    next
+}
+
+/// Gives the last VPN view to the web page. It is null until the tray process sends the first one.
+#[tauri::command]
+fn get_vpn(state: tauri::State<WindowState>) -> serde_json::Value {
+    state.vpn.lock().unwrap().clone()
+}
+
+/// Sends one VPN command from the web page to the tray process, which owns the VPN.
+/// Example command: `{"cmd":"connect","profile":"Util-Server"}`
+#[tauri::command]
+fn send_vpn_command(command: serde_json::Value) {
+    let mut tray = std::io::stdout().lock();
+    let _ = writeln!(tray, "{}", Message::Vpn(command.to_string())).and_then(|()| tray.flush());
+}
+
+/// Prints text from the web page to standard error.
+/// Automation uses it to read the page when there is no screen to look at.
+#[tauri::command]
+fn report(text: String) {
+    eprintln!("{text}");
+}
+
+/// Does what one message from the tray process asks.
+fn handle_message(app: &AppHandle, message: Message) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    match message {
+        Message::Theme(theme) => apply_theme(app, theme),
+        Message::Focus => {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+        Message::Close => {
+            let _ = window.close();
+        }
+        Message::Vpn(json) => {
+            if let Ok(view) = serde_json::from_str::<serde_json::Value>(&json) {
+                *app.state::<WindowState>().vpn.lock().unwrap() = view.clone();
+                let _ = app.emit(VPN_CHANGED_EVENT, view);
+            }
+        }
+        Message::Eval(script) => {
+            if std::env::var_os("CONTROL_PLANE_AUTOMATION").is_some() {
+                let _ = window.eval(script);
+            }
+        }
+    }
+}
+
+/// Reads messages from the tray process until the pipe closes.
+/// A closed pipe means the tray process is gone, so this process stops too.
+fn listen_to_tray(app: AppHandle) {
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if let Some(message) = Message::parse(&line) {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || handle_message(&handle, message));
+            }
+        }
+        app.exit(0);
+    });
+}
+
+/// Runs the window process until the user closes the window.
+pub fn run(context: tauri::Context, theme: Theme) {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app = tauri::Builder::default()
+        .manage(WindowState {
+            theme: Mutex::new(theme),
+            vpn: Mutex::new(serde_json::Value::Null),
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_theme,
+            toggle_theme,
+            get_vpn,
+            send_vpn_command,
+            report
+        ])
+        .setup(move |app| {
+            let handle = app.handle();
+            handle.set_theme(Some(theme));
+            WebviewWindowBuilder::new(handle, MAIN_WINDOW, WebviewUrl::default())
+                .title("Control Plane")
+                .inner_size(900.0, 640.0)
+                .build()?
+                .set_focus()?;
+            listen_to_tray(handle.clone());
+            Ok(())
+        })
+        .build(context)
+        .expect("failed to build the window process");
+    // The app bundle is marked as an agent (no Dock icon). Only this process is in the Dock.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    app.run(|_app, _event| {});
+}

@@ -1,0 +1,332 @@
+[
+  {
+    "1 tray only, window never opened": {
+      "app": 15.063461303710938,
+      "helpers": {
+        "SetStoreUpdateService": 1.9690704345703125
+      },
+      "total": 17.03253173828125
+    },
+    "2 window open, data loaded": {
+      "app": 14.688461303710938,
+      "helpers": {
+        "SetStoreUpdateService": 4.016288757324219,
+        "control-plane": 27.094825744628906,
+        "com.apple.WebKit.GPU": 25.96941375732422,
+        "com.apple.WebKit.WebContent": 26.344619750976562,
+        "com.apple.WebKit.Networking": 5.8597869873046875,
+        "com.apple.audio.SandboxHelper": 5.094230651855469
+      },
+      "total": 109.067626953125
+    },
+    "3 window open, after two theme toggles": {
+      "app": 14.688461303710938,
+      "helpers": {
+        "SetStoreUpdateService": 4.016288757324219,
+        "control-plane": 28.344825744628906,
+        "com.apple.WebKit.GPU": 30.23503875732422,
+        "com.apple.WebKit.WebContent": 25.500892639160156,
+        "com.apple.WebKit.Networking": 5.8597869873046875,
+        "com.apple.audio.SandboxHelper": 5.094230651855469
+      },
+      "total": 113.7395248413086
+    },
+    "4 window closed, after 5 s": {
+      "app": 14.672836303710938,
+      "helpers": {
+        "SetStoreUpdateService": 1.9690704345703125
+      },
+      "total": 16.64190673828125
+    },
+    "5 window closed, after 30 s": {
+      "app": 14.672836303710938,
+      "helpers": {
+        "SetStoreUpdateService": 1.9690704345703125
+      },
+      "total": 16.64190673828125
+    },
+    "6 window opened again": {
+      "app": 14.688461303710938,
+      "helpers": {
+        "SetStoreUpdateService": 3.953765869140625,
+        "control-plane": 27.688644409179688,
+        "com.apple.WebKit.GPU": 25.922470092773438,
+        "com.apple.WebKit.WebContent": 25.563323974609375,
+        "com.apple.WebKit.Networking": 6.703605651855469,
+        "com.apple.audio.SandboxHelper": 5.078582763671875
+      },
+      "total": 109.5988540649414
+    },
+    "7 window closed again, after 30 s": {
+      "app": 14.672836303710938,
+      "helpers": {
+        "SetStoreUpdateService": 1.9690704345703125
+      },
+      "total": 16.64190673828125
+    }
+  },
+  {
+    "1 tray only, window never opened": {
+      "app": 15.532188415527344,
+      "helpers": {
+        "SetStoreUpdateService": 2.0159683227539062
+      },
+      "total": 17.54815673828125
+    },
+    "2 window open, data loaded": {
+      "app": 15.172813415527344,
+      "helpers": {
+        "SetStoreUpdateService": 4.078834533691406,
+        "control-plane": 27.251144409179688,
+        "com.apple.WebKit.GPU": 23.750595092773438,
+        "com.apple.WebKit.WebContent": 26.250778198242188,
+        "com.apple.WebKit.Networking": 6.000434875488281,
+        "com.apple.audio.SandboxHelper": 5.062934875488281
+      },
+      "total": 107.56753540039062
+    },
+    "3 window open, after two theme toggles": {
+      "app": 15.172813415527344,
+      "helpers": {
+        "SetStoreUpdateService": 4.078834533691406,
+        "control-plane": 27.969894409179688,
+        "com.apple.WebKit.GPU": 30.156845092773438,
+        "com.apple.WebKit.WebContent": 25.23517608642578,
+        "com.apple.WebKit.Networking": 5.922309875488281,
+        "com.apple.audio.SandboxHelper": 5.062934875488281
+      },
+      "total": 113.59880828857422
+    },
+    "4 window closed, after 5 s": {
+      "app": 15.157188415527344,
+      "helpers": {
+        "SetStoreUpdateService": 2.0159683227539062
+      },
+      "total": 17.17315673828125
+    },
+    "5 window closed, after 30 s": {
+      "app": 15.157188415527344,
+      "helpers": {
+        "SetStoreUpdateService": 2.0159683227539062
+      },
+      "total": 17.17315673828125
+    },
+    "6 window opened again": {
+      "app": 15.172813415527344,
+      "helpers": {
+        "SetStoreUpdateService": 4.078834533691406,
+        "control-plane": 27.469871520996094,
+        "com.apple.WebKit.GPU": 26.063072204589844,
+        "com.apple.WebKit.WebContent": 25.76647186279297,
+        "com.apple.WebKit.Networking": 6.594207763671875,
+        "com.apple.audio.SandboxHelper": 5.078582763671875
+      },
+      "total": 110.2238540649414
+    },
+    "7 window closed again, after 30 s": {
+      "app": 15.063438415527344,
+      "helpers": {
+        "SetStoreUpdateService": 2.0159683227539062
+      },
+      "total": 17.07940673828125
+    }
+  },
+  {
+    "1 tray only, window never opened": {
+      "app": 14.985336303710938,
+      "helpers": {
+        "SetStoreUpdateService": 2.0159683227539062
+      },
+      "total": 17.001304626464844
+    },
+    "2 window open, data loaded": {
+      "app": 14.625961303710938,
+      "helpers": {
+        "SetStoreUpdateService": 4.063209533691406,
+        "control-plane": 27.0635986328125,
+        "com.apple.WebKit.GPU": 26.172561645507812,
+        "com.apple.WebKit.WebContent": 26.297653198242188,
+        "com.apple.WebKit.Networking": 5.875389099121094,
+        "com.apple.audio.SandboxHelper": 5.094230651855469
+      },
+      "total": 109.1926040649414
+    },
+    "3 window open, after two theme toggles": {
+      "app": 14.625961303710938,
+      "helpers": {
+        "SetStoreUpdateService": 4.063209533691406,
+        "control-plane": 28.3760986328125,
+        "com.apple.WebKit.GPU": 34.39131164550781,
+        "com.apple.WebKit.WebContent": 25.18830108642578,
+        "com.apple.WebKit.Networking": 5.797264099121094,
+        "com.apple.audio.SandboxHelper": 5.094230651855469
+      },
+      "total": 117.536376953125
+    },
+    "4 window closed, after 5 s": {
+      "app": 14.610336303710938,
+      "helpers": {
+        "SetStoreUpdateService": 2.0159683227539062
+      },
+      "total": 16.626304626464844
+    },
+    "5 window closed, after 30 s": {
+      "app": 14.610336303710938,
+      "helpers": {
+        "SetStoreUpdateService": 2.0159683227539062
+      },
+      "total": 16.626304626464844
+    },
+    "6 window opened again": {
+      "app": 14.625961303710938,
+      "helpers": {
+        "SetStoreUpdateService": 4.078834533691406,
+        "control-plane": 27.641700744628906,
+        "com.apple.WebKit.GPU": 25.906822204589844,
+        "com.apple.WebKit.WebContent": 25.86017608642578,
+        "com.apple.WebKit.Networking": 6.719207763671875,
+        "com.apple.audio.SandboxHelper": 5.062934875488281
+      },
+      "total": 109.89563751220703
+    },
+    "7 window closed again, after 30 s": {
+      "app": 14.610336303710938,
+      "helpers": {
+        "SetStoreUpdateService": 2.0159683227539062
+      },
+      "total": 16.626304626464844
+    }
+  },
+  {
+    "1 tray only, window never opened": {
+      "app": 15.360313415527344,
+      "helpers": {
+        "SetStoreUpdateService": 2.0003204345703125
+      },
+      "total": 17.360633850097656
+    },
+    "2 window open, data loaded": {
+      "app": 15.000938415527344,
+      "helpers": {
+        "SetStoreUpdateService": 4.031913757324219,
+        "control-plane": 27.251144409179688,
+        "com.apple.WebKit.GPU": 26.063186645507812,
+        "com.apple.WebKit.WebContent": 26.25084686279297,
+        "com.apple.WebKit.Networking": 5.953582763671875,
+        "com.apple.audio.SandboxHelper": 5.062934875488281
+      },
+      "total": 109.61454772949219
+    },
+    "3 window open, after two theme toggles": {
+      "app": 15.000938415527344,
+      "helpers": {
+        "SetStoreUpdateService": 4.031913757324219,
+        "control-plane": 27.954269409179688,
+        "com.apple.WebKit.GPU": 34.25068664550781,
+        "com.apple.WebKit.WebContent": 25.438369750976562,
+        "com.apple.WebKit.Networking": 5.875457763671875,
+        "com.apple.audio.SandboxHelper": 5.062934875488281
+      },
+      "total": 117.61457061767578
+    },
+    "4 window closed, after 5 s": {
+      "app": 14.985313415527344,
+      "helpers": {
+        "SetStoreUpdateService": 2.0003204345703125
+      },
+      "total": 16.985633850097656
+    },
+    "5 window closed, after 30 s": {
+      "app": 14.985313415527344,
+      "helpers": {
+        "SetStoreUpdateService": 2.0003204345703125
+      },
+      "total": 16.985633850097656
+    },
+    "6 window opened again": {
+      "app": 15.000938415527344,
+      "helpers": {
+        "SetStoreUpdateService": 3.969390869140625,
+        "control-plane": 27.157371520996094,
+        "com.apple.WebKit.GPU": 13.906913757324219,
+        "com.apple.WebKit.WebContent": 26.09459686279297,
+        "com.apple.WebKit.Networking": 6.609855651855469,
+        "com.apple.audio.SandboxHelper": 5.078582763671875
+      },
+      "total": 97.8176498413086
+    },
+    "7 window closed again, after 30 s": {
+      "app": 14.985313415527344,
+      "helpers": {
+        "SetStoreUpdateService": 2.0003204345703125
+      },
+      "total": 16.985633850097656
+    }
+  },
+  {
+    "1 tray only, window never opened": {
+      "app": 15.063438415527344,
+      "helpers": {
+        "SetStoreUpdateService": 1.9846954345703125
+      },
+      "total": 17.048133850097656
+    },
+    "2 window open, data loaded": {
+      "app": 14.985313415527344,
+      "helpers": {
+        "SetStoreUpdateService": 4.0475616455078125,
+        "control-plane": 27.079269409179688,
+        "com.apple.WebKit.GPU": 26.14128875732422,
+        "com.apple.WebKit.WebContent": 26.266494750976562,
+        "com.apple.WebKit.Networking": 5.797309875488281,
+        "com.apple.audio.SandboxHelper": 5.078582763671875
+      },
+      "total": 109.39582061767578
+    },
+    "3 window open, after two theme toggles": {
+      "app": 14.985313415527344,
+      "helpers": {
+        "SetStoreUpdateService": 4.0475616455078125,
+        "control-plane": 27.813644409179688,
+        "com.apple.WebKit.GPU": 18.37566375732422,
+        "com.apple.WebKit.WebContent": 25.188392639160156,
+        "com.apple.WebKit.Networking": 5.703559875488281,
+        "com.apple.audio.SandboxHelper": 5.078582763671875
+      },
+      "total": 101.19271850585938
+    },
+    "4 window closed, after 5 s": {
+      "app": 14.969688415527344,
+      "helpers": {
+        "SetStoreUpdateService": 1.9846954345703125
+      },
+      "total": 16.954383850097656
+    },
+    "5 window closed, after 30 s": {
+      "app": 14.969688415527344,
+      "helpers": {
+        "SetStoreUpdateService": 1.9846954345703125
+      },
+      "total": 16.954383850097656
+    },
+    "6 window opened again": {
+      "app": 14.985313415527344,
+      "helpers": {
+        "SetStoreUpdateService": 4.0163116455078125,
+        "control-plane": 27.157371520996094,
+        "com.apple.WebKit.GPU": 26.078765869140625,
+        "com.apple.WebKit.WebContent": 25.76647186279297,
+        "com.apple.WebKit.Networking": 6.5472869873046875,
+        "com.apple.audio.SandboxHelper": 5.094230651855469
+      },
+      "total": 109.645751953125
+    },
+    "7 window closed again, after 30 s": {
+      "app": 14.969688415527344,
+      "helpers": {
+        "SetStoreUpdateService": 1.9846954345703125
+      },
+      "total": 16.954383850097656
+    }
+  }
+]

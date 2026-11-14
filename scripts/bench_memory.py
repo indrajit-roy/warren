@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Measures the memory of the Control Plane app in each state (macOS only).
+
+It starts the release app, drives it through its automation channel (action names on standard
+input), and reads the memory of the app process and of each web view helper process that macOS
+starts for it.
+
+Example: python3 scripts/bench_memory.py --runs 5 --settle 60
+"""
+
+import argparse
+import ctypes
+import json
+import os
+import statistics
+import subprocess
+import tempfile
+import time
+
+APP_BUNDLE = os.path.abspath(
+    os.path.join(
+        os.path.dirname(__file__), "../src-tauri/target/release/bundle/macos/Control Plane.app"
+    )
+)
+MEBIBYTE = 1024 * 1024
+libc = ctypes.CDLL(None)
+
+
+class RusageInfoV2(ctypes.Structure):
+    """The first fields of the macOS `rusage_info_v2` record."""
+
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [
+        (name, ctypes.c_uint64)
+        for name in (
+            "user_time", "system_time", "pkg_idle_wkups", "interrupt_wkups", "pageins",
+            "wired_size", "resident_size", "phys_footprint", "proc_start_abstime",
+            "proc_exit_abstime", "child_user_time", "child_system_time",
+            "child_pkg_idle_wkups", "child_interrupt_wkups", "child_pageins",
+            "child_elapsed_abstime", "diskio_bytesread", "diskio_byteswritten",
+        )
+    ]
+
+
+def footprint_mb(pid):
+    """Gives the physical footprint of a process in MiB (the "Memory" value in Activity Monitor)."""
+    info = RusageInfoV2()
+    if libc.proc_pid_rusage(pid, 2, ctypes.byref(info)) != 0:
+        return None
+    return info.phys_footprint / MEBIBYTE
+
+
+def helper_processes(app_pid):
+    """Gives {pid: name} for each process that macOS started on behalf of the app."""
+    listing = subprocess.run(
+        ["ps", "-axo", "pid=,comm="], capture_output=True, text=True, check=True
+    ).stdout
+    helpers = {}
+    for line in listing.splitlines():
+        pid_text, _, command = line.strip().partition(" ")
+        pid = int(pid_text)
+        if pid != app_pid and libc.responsibility_get_pid_responsible_for_pid(pid) == app_pid:
+            helpers[pid] = os.path.basename(command.strip())
+    return helpers
+
+
+def measure(app_pid):
+    """Gives the memory of the app and its helpers: {"app": MiB, "helpers": {name: MiB}, "total": MiB}."""
+    app = footprint_mb(app_pid)
+    helpers = {}
+    for pid, name in helper_processes(app_pid).items():
+        size = footprint_mb(pid)
+        if size is not None:
+            helpers[name] = helpers.get(name, 0) + size
+    return {"app": app, "helpers": helpers, "total": app + sum(helpers.values())}
+
+
+def one_run(settle_seconds):
+    """Runs the app through all states one time and gives {state name: measurement}."""
+    # `open` starts the app as the Finder does. Then macOS makes the app responsible for its own
+    # helper processes, and not the terminal that runs this script.
+    pipe_path = os.path.join(tempfile.mkdtemp(), "actions")
+    os.mkfifo(pipe_path)
+    subprocess.Popen(
+        ["open", "-n", "-g", "--stdin", pipe_path, "--env", "CONTROL_PLANE_AUTOMATION=1",
+         "-a", APP_BUNDLE, "--args", "--hidden"]
+    )
+    actions = open(pipe_path, "w")
+    app_pid = int(
+        subprocess.run(
+            ["pgrep", "-n", "-f", APP_BUNDLE], capture_output=True, text=True, check=True
+        ).stdout
+    )
+
+    def send(action, wait_seconds):
+        actions.write(action + "\n")
+        actions.flush()
+        time.sleep(wait_seconds)
+
+    states = {}
+    try:
+        time.sleep(8)
+        states["1 tray only, window never opened"] = measure(app_pid)
+
+        send("open-window", 10)
+        states["2 window open, data loaded"] = measure(app_pid)
+        assert states["2 window open, data loaded"]["helpers"], "the web view did not start"
+
+        send("toggle-theme", 2)
+        send("toggle-theme", 2)
+        states["3 window open, after two theme toggles"] = measure(app_pid)
+
+        send("close-window", 5)
+        states["4 window closed, after 5 s"] = measure(app_pid)
+        time.sleep(settle_seconds - 5)
+        states[f"5 window closed, after {settle_seconds} s"] = measure(app_pid)
+
+        send("open-window", 10)
+        states["6 window opened again"] = measure(app_pid)
+        send("close-window", settle_seconds)
+        states[f"7 window closed again, after {settle_seconds} s"] = measure(app_pid)
+
+        helper_pids = list(helper_processes(app_pid))
+        send("quit", 3)
+        assert footprint_mb(app_pid) is None, "the app did not quit"
+        alive = [pid for pid in helper_pids if footprint_mb(pid) is not None]
+        assert not alive, f"helper processes are still alive after quit: {alive}"
+    finally:
+        if footprint_mb(app_pid) is not None:
+            os.kill(app_pid, 9)
+    return states
+
+
+def main():
+    """Runs the benchmark some times and prints the median and range for each state."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--settle", type=int, default=60, help="seconds to wait after a close")
+    parser.add_argument("--json", help="file to write the raw measurements to")
+    arguments = parser.parse_args()
+
+    runs = []
+    for index in range(arguments.runs):
+        runs.append(one_run(arguments.settle))
+        print(f"run {index + 1} done", flush=True)
+    if arguments.json:
+        with open(arguments.json, "w") as file:
+            json.dump(runs, file, indent=1)
+
+    print("\n| State | Total MiB, median (range) | Tray process | Window process and web view helpers (median MiB) |")
+    print("|---|---|---|---|")
+    for state in runs[0]:
+        totals = [run[state]["total"] for run in runs]
+        apps = [run[state]["app"] for run in runs]
+        names = sorted({name for run in runs for name in run[state]["helpers"]})
+        helpers = ", ".join(
+            f"{name.replace('com.apple.WebKit.', '').replace('control-plane', 'window process')} "
+            f"{statistics.median(run[state]['helpers'].get(name, 0) for run in runs):.1f}"
+            for name in names
+        )
+        print(
+            f"| {state} | {statistics.median(totals):.1f} ({min(totals):.1f} to {max(totals):.1f}) "
+            f"| {statistics.median(apps):.1f} | {helpers or 'none'} |"
+        )
+
+
+if __name__ == "__main__":
+    main()

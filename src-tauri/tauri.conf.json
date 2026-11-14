@@ -1,0 +1,34 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Control Plane",
+  "version": "0.1.0",
+  "identifier": "dev.controlplane.mvp",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "vp dev",
+    "beforeBuildCommand": "vp run build"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://api.github.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "resources": {
+      "../vpn-helper/target/release/control-plane-vpnd": "vpn/control-plane-vpnd",
+      "../vendor/openvpn/openvpn": "vpn/openvpn",
+      "../scripts/install_vpn_helper.sh": "vpn/install_vpn_helper.sh"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

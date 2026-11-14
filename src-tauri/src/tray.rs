@@ -1,0 +1,364 @@
+//! The tray process. It lives for the whole life of the app and never makes a web view.
+//!
+//! It owns the tray icon, its native menu, and the theme. It starts the window process when the
+//! user opens the window, and that process ends when the window closes.
+
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::PathBuf,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::Mutex,
+};
+
+use tauri::{
+    AppHandle, Manager, RunEvent, Theme, Wry,
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    tray::TrayIconBuilder,
+};
+use vpn_helper::protocol::Status;
+
+use crate::{
+    protocol::{Message, parse_theme},
+    vpn,
+};
+
+const TRAY_ID: &str = "main";
+const VPN_TOGGLE_PREFIX: &str = "vpn-toggle:";
+
+/// The running window process and the pipe to send it messages.
+struct WindowProcess {
+    child: Child,
+    messages: ChildStdin,
+}
+
+/// State that lives as long as the tray does.
+struct TrayState {
+    theme: Mutex<Theme>,
+    window_process: Mutex<Option<WindowProcess>>,
+}
+
+/// One thing the user can ask the tray process to do.
+/// The tray menu and the automation channel both send these, so they run the same code.
+enum Action {
+    OpenWindow,
+    CloseWindow,
+    ToggleTheme,
+    /// Turns the VPN profile with this id on or off.
+    ToggleVpn(String),
+    Quit,
+}
+
+impl Action {
+    /// Reads an action from its text name. Example: `Action::parse("vpn-toggle:Util-Server")`.
+    fn parse(name: &str) -> Option<Self> {
+        match name.trim() {
+            "open-window" => Some(Self::OpenWindow),
+            "close-window" => Some(Self::CloseWindow),
+            "toggle-theme" => Some(Self::ToggleTheme),
+            "quit" => Some(Self::Quit),
+            other => other
+                .strip_prefix(VPN_TOGGLE_PREFIX)
+                .map(|profile| Self::ToggleVpn(profile.to_owned())),
+        }
+    }
+}
+
+/// Runs one action.
+fn perform(app: &AppHandle, action: Action) {
+    match action {
+        Action::OpenWindow => {
+            if let Err(error) = open_window(app) {
+                eprintln!("could not open the window: {error}");
+            }
+        }
+        Action::CloseWindow => {
+            tell_window(app, Message::Close);
+        }
+        Action::ToggleTheme => {
+            let current = *app.state::<TrayState>().theme.lock().unwrap();
+            let next = if current == Theme::Dark {
+                Theme::Light
+            } else {
+                Theme::Dark
+            };
+            set_theme(app, next);
+            tell_window(app, Message::Theme(next));
+        }
+        Action::ToggleVpn(profile) => vpn::toggle(app, profile),
+        Action::Quit => app.exit(0),
+    }
+}
+
+/// Gives the file that keeps the theme between launches.
+fn theme_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join("theme"))
+}
+
+/// Gives the saved theme. On first launch there is none, so it gives the theme of the system.
+fn load_theme(app: &AppHandle) -> Theme {
+    let saved = theme_file(app).and_then(|path| fs::read_to_string(path).ok());
+    saved
+        .as_deref()
+        .and_then(parse_theme)
+        .unwrap_or_else(|| match dark_light::detect() {
+            Ok(dark_light::Mode::Dark) => Theme::Dark,
+            _ => Theme::Light,
+        })
+}
+
+/// Makes `theme` the theme of the tray menu and saves it. It does not tell the window process.
+fn set_theme(app: &AppHandle, theme: Theme) {
+    *app.state::<TrayState>().theme.lock().unwrap() = theme;
+    app.set_theme(Some(theme));
+    refresh_menu(app);
+    if let Some(path) = theme_file(app) {
+        let saved = path
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::write(&path, theme.to_string()));
+        if let Err(error) = saved {
+            eprintln!("could not save the theme: {error}");
+        }
+    }
+}
+
+/// Sends a message to the window process. It gives `false` when no window process took it.
+pub fn tell_window(app: &AppHandle, message: Message) -> bool {
+    let state = app.state::<TrayState>();
+    let mut window_process = state.window_process.lock().unwrap();
+    window_process.as_mut().is_some_and(|process| {
+        writeln!(process.messages, "{message}")
+            .and_then(|()| process.messages.flush())
+            .is_ok()
+    })
+}
+
+/// True while a window process runs.
+pub fn window_is_open(app: &AppHandle) -> bool {
+    app.state::<TrayState>()
+        .window_process
+        .lock()
+        .unwrap()
+        .is_some()
+}
+
+/// Stops the window process, if there is one, and waits until it is gone.
+fn stop_window_process(app: &AppHandle) {
+    let stopped = app
+        .state::<TrayState>()
+        .window_process
+        .lock()
+        .unwrap()
+        .take();
+    if let Some(mut process) = stopped {
+        let _ = process.child.kill();
+        let _ = process.child.wait();
+    }
+}
+
+/// Brings the window to the front. It starts the window process if none runs.
+fn open_window(app: &AppHandle) -> std::io::Result<()> {
+    if tell_window(app, Message::Focus) {
+        return Ok(());
+    }
+    stop_window_process(app);
+
+    let theme = *app.state::<TrayState>().theme.lock().unwrap();
+    let mut child = Command::new(std::env::current_exe()?)
+        .args(["--window", &theme.to_string()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let child_id = child.id();
+    let messages = child.stdin.take().expect("the pipe was requested above");
+    let replies = child.stdout.take().expect("the pipe was requested above");
+    *app.state::<TrayState>().window_process.lock().unwrap() =
+        Some(WindowProcess { child, messages });
+    // The window shows what is known now, and gets the fresh state when the helper answers.
+    tell_window(app, Message::Vpn(vpn::view_json(app)));
+    vpn::refresh(app);
+
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for line in BufReader::new(replies).lines().map_while(Result::ok) {
+            match Message::parse(&line) {
+                Some(Message::Theme(theme)) => {
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || set_theme(&handle, theme));
+                }
+                Some(Message::Vpn(command)) => vpn::handle_command(&app, &command),
+                _ => {}
+            }
+        }
+        // The pipe closed, so the window process ended. Forget it, unless a newer one took its place.
+        let state = app.state::<TrayState>();
+        let mut window_process = state.window_process.lock().unwrap();
+        if window_process
+            .as_ref()
+            .is_some_and(|process| process.child.id() == child_id)
+            && let Some(mut ended) = window_process.take()
+        {
+            let _ = ended.child.wait();
+        }
+        drop(window_process);
+        vpn::close_link_if_idle(&app);
+    });
+    Ok(())
+}
+
+/// Reads action names from standard input, one for each line, and runs them.
+/// It passes `eval <script>` lines to the window process, and runs `vpn <command>` lines as the
+/// window would send them.
+/// Tests and the memory benchmark use this, so they do not need to click on the screen.
+fn listen_for_automation(app: AppHandle) {
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if let Some(action) = Action::parse(&line) {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || perform(&handle, action));
+                continue;
+            }
+            match Message::parse(&line) {
+                Some(script @ Message::Eval(_)) => {
+                    tell_window(&app, script);
+                }
+                Some(Message::Vpn(command)) => vpn::handle_command(&app, &command),
+                _ => {}
+            }
+        }
+    });
+}
+
+/// Makes the tray menu from the current theme and VPN state.
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let no_key = None::<&str>;
+    let is_dark = *app.state::<TrayState>().theme.lock().unwrap() == Theme::Dark;
+    let menu = Menu::new(app)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "open-window",
+        "Open Control Plane",
+        true,
+        no_key,
+    )?)?;
+    menu.append(&CheckMenuItem::with_id(
+        app,
+        "toggle-theme",
+        "Dark Mode",
+        true,
+        is_dark,
+        no_key,
+    )?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+
+    let (problem, profiles) = vpn::menu_entries(app);
+    for (id, status) in &profiles {
+        let label = match status {
+            Status::Off => format!("VPN: {id}"),
+            Status::Connecting => format!("VPN: {id} (connecting…)"),
+            Status::Connected => format!("VPN: {id} (connected)"),
+            Status::Failed { .. } => format!("VPN: {id} (failed)"),
+        };
+        let item_id = format!("{VPN_TOGGLE_PREFIX}{id}");
+        menu.append(&CheckMenuItem::with_id(
+            app,
+            item_id,
+            label,
+            true,
+            status.is_active(),
+            no_key,
+        )?)?;
+    }
+    if profiles.is_empty() {
+        let note =
+            problem.unwrap_or_else(|| "VPN: no profiles. Import one in the window.".to_owned());
+        menu.append(&MenuItem::with_id(app, "vpn-note", note, false, no_key)?)?;
+    }
+
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "quit",
+        "Quit Control Plane",
+        true,
+        no_key,
+    )?)?;
+    Ok(menu)
+}
+
+/// Shows the current theme and VPN state in the tray menu.
+pub fn refresh_menu(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    match build_menu(app) {
+        Ok(menu) => {
+            let _ = tray.set_menu(Some(menu));
+        }
+        Err(error) => eprintln!("could not make the tray menu: {error}"),
+    }
+}
+
+/// Makes the tray icon. `refresh_menu` gives it its menu.
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("Control Plane")
+        .on_menu_event(|app, event| {
+            if let Some(action) = Action::parse(event.id.as_ref()) {
+                perform(app, action);
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+/// Runs the tray process until the user quits. With `open_at_start` it also opens the window.
+pub fn run(context: tauri::Context, open_at_start: bool) {
+    let app = tauri::Builder::default()
+        .setup(move |app| {
+            let handle = app.handle();
+            #[cfg(target_os = "macos")]
+            handle.set_activation_policy(tauri::ActivationPolicy::Accessory)?;
+
+            app.manage(TrayState {
+                theme: Mutex::new(Theme::Light),
+                window_process: Mutex::new(None),
+            });
+            app.manage(vpn::load(handle));
+            build_tray(handle)?;
+            set_theme(handle, load_theme(handle));
+            // One question at start, so the menu lists the profiles. The link closes again when
+            // no tunnel runs.
+            vpn::refresh(handle);
+
+            if std::env::var_os("CONTROL_PLANE_AUTOMATION").is_some() {
+                listen_for_automation(handle.clone());
+            }
+            if open_at_start {
+                open_window(handle)?;
+            }
+            Ok(())
+        })
+        .build(context)
+        .expect("failed to build the tray process");
+
+    app.run(|app, event| match event {
+        // This process has no windows, so "the last window closed" must never stop it.
+        // Only Quit, which gives an exit code, stops the app.
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => api.prevent_exit(),
+        RunEvent::Exit => {
+            vpn::disconnect_all(app);
+            stop_window_process(app);
+        }
+        _ => {}
+    });
+}
