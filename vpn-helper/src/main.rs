@@ -256,6 +256,7 @@ impl Helper {
         match request {
             Request::Status => Ok(()),
             Request::Import { name, config } => self.import(&name, &config),
+            Request::Remove { profile } => self.remove(&profile),
             Request::Connect { profile, domains } => self.connect(&profile, domains),
             Request::Disconnect { profile } => self.disconnect(&profile),
             Request::SetDomains { profile, domains } => self.set_domains(&profile, domains),
@@ -288,6 +289,22 @@ impl Helper {
             .open(profile_path(&id))
             .and_then(|mut file| file.write_all(config.as_bytes()))
             .map_err(|error| format!("could not save the profile: {error}"))
+    }
+
+    /// Deletes a saved profile and clears its failure, if it has one.
+    fn remove(&self, profile: &str) -> Result<(), String> {
+        let id = profile_id(profile)?;
+        let mut tunnels = self.tunnels.lock().unwrap();
+        if tunnels
+            .get(&id)
+            .is_some_and(|tunnel| tunnel.status.is_active())
+        {
+            return Err(format!("disconnect {id} before you remove it"));
+        }
+        fs::remove_file(profile_path(&id))
+            .map_err(|error| format!("could not remove the profile {id}: {error}"))?;
+        tunnels.remove(&id);
+        Ok(())
     }
 
     /// Starts OpenVPN for a profile. For a profile that already runs, it only updates the domains.

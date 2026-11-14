@@ -5,13 +5,13 @@
 //! the VPN state from here.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, Shutdown},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    process::Command as Process,
+    process::{Command as Process, Stdio},
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use vpn_helper::{
     net::parse_domain,
+    profile::{profile_id, validate},
     protocol::{Event, ProfileState, Request, SOCKET_PATH, Status},
 };
 
@@ -43,6 +44,8 @@ pub struct Vpn {
     overrides: Mutex<HashMap<String, ProfileOverrides>>,
     /// True while the install of the helper runs, so a second click does not start a second one.
     installing: AtomicBool,
+    /// True while the download of the profiles of a link runs.
+    importing: AtomicBool,
 }
 
 /// The user's changes to the company domain list of one profile.
@@ -86,6 +89,8 @@ struct ProfileView {
 #[derive(Serialize)]
 struct View {
     error: Option<String>,
+    /// True while the download of the profiles of a link runs.
+    importing: bool,
     profiles: Vec<ProfileView>,
 }
 
@@ -102,6 +107,13 @@ enum Command {
     Import {
         name: String,
         config: String,
+    },
+    /// Imports each profile of a Pritunl link, for example `pritunl://vpn.example.com/ku/AbCd`.
+    ImportLink {
+        link: String,
+    },
+    Remove {
+        profile: String,
     },
     /// Replaces the user's changes for one profile.
     SetOverrides {
@@ -195,6 +207,7 @@ pub fn view_json(app: &AppHandle) -> String {
     let profiles = vpn.profiles.lock().unwrap().clone();
     let view = View {
         error: vpn.error.lock().unwrap().clone(),
+        importing: vpn.importing.load(Ordering::Relaxed),
         profiles: profiles
             .into_iter()
             .map(|profile| ProfileView {
@@ -488,6 +501,166 @@ fn set_overrides(app: &AppHandle, profile: String, added: Vec<String>, disabled:
     send(app, &Request::SetDomains { profile, domains });
 }
 
+/// Removes a saved profile and the user's changes to its domain list.
+fn remove(app: &AppHandle, profile: String) {
+    let is_active = {
+        let vpn = app.state::<Vpn>();
+        let profiles = vpn.profiles.lock().unwrap();
+        profiles
+            .iter()
+            .any(|known| known.id == profile && known.status.is_active())
+    };
+    if is_active {
+        return show_error(app, format!("Disconnect {profile} before you remove it."));
+    }
+    set_overrides(app, profile.clone(), Vec::new(), Vec::new());
+    send(app, &Request::Remove { profile });
+}
+
+/// Changes a Pritunl profile link into the address that gives the profiles as JSON.
+/// Example: `pritunl://vpn.example.com/ku/AbCd` gives `https://vpn.example.com/ku/AbCd`.
+fn profile_link_address(link: &str) -> Result<String, String> {
+    let link = link.trim();
+    let rest = link
+        .strip_prefix("pritunl://")
+        .or_else(|| link.strip_prefix("https://"))
+        .ok_or("The link must start with pritunl:// or https://")?;
+    // The address goes into one line of curl settings, so it must not end the quotes of that line.
+    let is_safe = !rest.is_empty()
+        && rest
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b'"' && byte != b'\\');
+    if !is_safe {
+        return Err("The link has a character that a link cannot have.".to_owned());
+    }
+    // A `/k/` link opens a page for a person. The same key with `/ku/` gives the profiles as JSON.
+    Ok(format!("https://{}", rest.replacen("/k/", "/ku/", 1)))
+}
+
+/// Gives the name for a profile from a link: the server name in the Pritunl header of the profile,
+/// or the file name. Each character that a profile name cannot have becomes a hyphen.
+/// Example: a header with `"server": "Staging Server"` gives `Staging-Server`.
+fn linked_profile_name(file_name: &str, config: &str) -> String {
+    #[derive(Deserialize)]
+    struct Header {
+        server: String,
+    }
+    // Pritunl starts a profile with its details as JSON, with `#` before each line.
+    let header: String = config
+        .lines()
+        .map_while(|line| line.strip_prefix('#'))
+        .collect();
+    let name = serde_json::from_str::<Header>(&header)
+        .map(|header| header.server)
+        .unwrap_or_else(|_| file_name.trim_end_matches(".ovpn").to_owned());
+    name.trim()
+        .chars()
+        .take(40)
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+/// Reads the answer of a Pritunl link and checks each profile in it. The answer is JSON that
+/// gives the profile text for each file name. It gives each profile as (name, text).
+fn linked_profiles(answer: &str) -> Result<Vec<(String, String)>, String> {
+    let files: BTreeMap<String, String> = serde_json::from_str(answer)
+        .map_err(|_| "The link did not give VPN profiles. Get a new link and try again.")?;
+    if files.is_empty() {
+        return Err("The link gave no VPN profiles.".to_owned());
+    }
+    let mut profiles = Vec::new();
+    let mut problems = Vec::new();
+    for (file_name, config) in files {
+        let name = linked_profile_name(&file_name, &config);
+        match profile_id(&name).and_then(|_| validate(&config)) {
+            Ok(()) => profiles.push((name, config)),
+            Err(problem) => problems.push(format!("{file_name}: {problem}")),
+        }
+    }
+    // One bad profile stops the import, so the user sees one clear result.
+    if problems.is_empty() {
+        Ok(profiles)
+    } else {
+        Err(format!("Nothing was imported. {}", problems.join("; ")))
+    }
+}
+
+/// Downloads the answer of a Pritunl link with the `curl` of macOS, which checks the server's
+/// certificate against the system's list.
+fn download_link(address: &str) -> Result<String, String> {
+    let failed = |reason: String| format!("Could not get the profiles from the link: {reason}");
+    let mut curl = Process::new("/usr/bin/curl")
+        .args(["--silent", "--show-error", "--fail", "--proto", "=https"])
+        .args(["--max-time", "30", "--max-filesize", "1000000"])
+        .args(["--user-agent", "pritunl", "--config", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| failed(error.to_string()))?;
+    // The link is a secret, and other users can see the arguments of a process. So curl reads it
+    // from its input.
+    if let Some(mut input) = curl.stdin.take() {
+        let _ = writeln!(input, "url = \"{address}\"");
+    }
+    let output = curl
+        .wait_with_output()
+        .map_err(|error| failed(error.to_string()))?;
+    if output.status.success() {
+        String::from_utf8(output.stdout).map_err(|_| failed("the answer is not text".to_owned()))
+    } else {
+        let reason = String::from_utf8_lossy(&output.stderr);
+        Err(failed(
+            // The first line has the reason. For a certificate problem, curl adds lines of advice.
+            reason
+                .lines()
+                .next()
+                .unwrap_or("no reason given")
+                .trim_start_matches("curl: ")
+                .to_owned(),
+        ))
+    }
+}
+
+/// Imports each profile of a Pritunl link. The download can take time, so it runs off the main
+/// thread, and the view says that an import runs.
+fn import_link(app: &AppHandle, link: &str) {
+    let address = match profile_link_address(link) {
+        Ok(address) => address,
+        Err(problem) => return show_error(app, problem),
+    };
+    let vpn = app.state::<Vpn>();
+    if vpn.importing.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    *vpn.error.lock().unwrap() = None;
+    publish(app);
+
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let profiles = download_link(&address).and_then(|answer| linked_profiles(&answer));
+        let vpn = app.state::<Vpn>();
+        vpn.importing.store(false, Ordering::Relaxed);
+        match profiles {
+            Ok(profiles) => {
+                publish(&app);
+                with_helper(&app, move |app| {
+                    for (name, config) in profiles {
+                        send(app, &Request::Import { name, config });
+                    }
+                });
+            }
+            Err(problem) => show_error(&app, problem),
+        }
+    });
+}
+
 /// Runs one command from the window. `json` is one `Command` as JSON.
 pub fn handle_command(app: &AppHandle, json: &str) {
     match serde_json::from_str(json) {
@@ -496,6 +669,8 @@ pub fn handle_command(app: &AppHandle, json: &str) {
         Ok(Command::Import { name, config }) => with_helper(app, move |app| {
             send(app, &Request::Import { name, config });
         }),
+        Ok(Command::ImportLink { link }) => import_link(app, &link),
+        Ok(Command::Remove { profile }) => remove(app, profile),
         Ok(Command::SetOverrides {
             profile,
             added,
@@ -588,6 +763,53 @@ mod tests {
                 ("mine.dev", Source::User, true),
             ]
         );
+    }
+
+    #[test]
+    fn a_pritunl_link_becomes_the_https_address_of_its_json() {
+        let address = "https://vpn.example.com/ku/AbCd";
+        assert_eq!(
+            profile_link_address(" pritunl://vpn.example.com/ku/AbCd\n").unwrap(),
+            address
+        );
+        assert_eq!(
+            profile_link_address("https://vpn.example.com/k/AbCd").unwrap(),
+            address
+        );
+        for bad in [
+            "",
+            "http://vpn.example.com/ku/x",
+            "pritunl://",
+            "https://a/ku/x\" -o \"/tmp/f",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                profile_link_address(bad).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn the_profiles_of_a_link_get_the_server_name_and_the_profile_check() {
+        let body = "client\ndev tun\nremote vpn.example.com 1194 udp\n";
+        let with_header =
+            format!("#{{\n#\t\"user\": \"me\",\n#\t\"server\": \"Staging Server\"\n#}}\n{body}");
+        let answer = |second: &str| {
+            serde_json::json!({"org_me_staging.ovpn": with_header, "org_me_util.ovpn": second})
+                .to_string()
+        };
+        assert_eq!(
+            linked_profiles(&answer(body)).unwrap(),
+            [
+                ("Staging-Server".to_owned(), with_header.clone()),
+                ("org-me-util".to_owned(), body.to_owned()),
+            ]
+        );
+        let refused = linked_profiles(&answer(&format!("{body}up /bin/sh\n"))).unwrap_err();
+        assert!(refused.contains("org_me_util.ovpn") && refused.contains("Nothing was imported"));
+        assert!(linked_profiles("<html>expired</html>").is_err());
+        assert!(linked_profiles("{}").is_err());
     }
 
     #[test]

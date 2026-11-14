@@ -149,18 +149,14 @@ input:focus-visible {
   margin-bottom: 2rem;
 }
 
-.vpn-header,
 .vpn-profile-header,
 .vpn-add-domain,
-.vpn-import {
+.vpn-profile-footer,
+.vpn-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.75rem;
-}
-
-.vpn-header {
-  justify-content: space-between;
 }
 
 .vpn-hint,
@@ -170,10 +166,65 @@ input:focus-visible {
   color: var(--muted);
 }
 
-.vpn-import-input {
-  max-width: 100%;
-  font: inherit;
+.button-primary {
+  border-color: var(--accent);
+  color: var(--background);
+  background: var(--accent);
+}
+
+.button-danger {
+  color: var(--danger);
+}
+
+.button-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+
+.vpn-add {
+  margin-top: 1.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+
+.vpn-add h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.vpn-add-way {
+  margin-top: 0.75rem;
+}
+
+.vpn-add-way > label,
+.vpn-add-way > span,
+.vpn-label {
+  display: block;
+  margin: 0 0 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.vpn-label {
+  margin-top: 0.9rem;
+}
+
+.vpn-add-way .vpn-hint {
+  margin-bottom: 0;
+}
+
+.vpn-profile-footer {
+  justify-content: space-between;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
   font-size: 0.9rem;
+}
+
+.vpn-profile-footer button {
+  padding: 0.25rem 0.7rem;
+  font-size: 0.85rem;
 }
 
 .vpn-profile {
@@ -192,7 +243,20 @@ input:focus-visible {
 }
 
 .vpn-status {
-  font-size: 0.9rem;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.85rem;
+}
+
+.vpn-status::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.4rem;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .vpn-status-connected {
@@ -212,7 +276,7 @@ input:focus-visible {
 
 .vpn-domains {
   list-style: none;
-  margin: 0.75rem 0;
+  margin: 0 0 0.75rem;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -258,7 +322,7 @@ input:focus-visible {
   color: var(--muted);
 }
 
-.vpn-domain-input {
+.vpn-text-input {
   flex: 1 1 12rem;
   min-width: 0;
   font: inherit;

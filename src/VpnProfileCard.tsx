@@ -1,5 +1,5 @@
 import { observer } from "mobx-react-lite";
-import { useId } from "react";
+import { useId, useRef } from "react";
 import type { VpnProfile, VpnStatus, VpnStore } from "./vpn-store.ts";
 
 /**
@@ -21,29 +21,73 @@ function describeStatus(status: VpnStatus): string {
   }
 }
 
-/** File picker that imports the chosen .ovpn file as a new profile. */
-export const ImportProfile = observer(function ImportProfile({ store }: { store: VpnStore }) {
-  const inputId = useId();
+/** The "Add a profile" panel: import from a Pritunl link, or from an .ovpn file. */
+export const AddProfile = observer(function AddProfile({ store }: { store: VpnStore }) {
+  const headingId = useId();
+  const linkId = useId();
+  const hintId = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const isImporting = store.view?.importing ?? false;
+
   return (
-    <div className="vpn-import">
-      <label htmlFor={inputId}>Import profile</label>
-      <input
-        id={inputId}
-        className="vpn-import-input"
-        type="file"
-        accept=".ovpn"
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          // Reset so choosing the same file again fires change again.
-          event.currentTarget.value = "";
-          if (file) void store.importProfile(file);
+    <section className="vpn-add" aria-labelledby={headingId}>
+      <h3 id={headingId}>Add a profile</h3>
+
+      <form
+        className="vpn-add-way"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void store.importLink();
         }}
-      />
-    </div>
+      >
+        <label htmlFor={linkId}>From a Pritunl link</label>
+        <div className="vpn-row">
+          <input
+            id={linkId}
+            className="vpn-text-input"
+            type="text"
+            placeholder="pritunl://vpn.example.com/ku/…"
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby={hintId}
+            value={store.linkDraft}
+            onChange={(event) => store.setLinkDraft(event.currentTarget.value)}
+          />
+          <button type="submit" className="button-primary" disabled={isImporting}>
+            {isImporting ? "Importing…" : "Import"}
+          </button>
+        </div>
+        <p id={hintId} className="vpn-hint">
+          Paste the temporary profile link from your Pritunl page. It adds each profile of the link,
+          and it replaces a profile that has the same name.
+        </p>
+      </form>
+
+      <div className="vpn-add-way">
+        <span>From a file</span>
+        <div className="vpn-row">
+          <button type="button" onClick={() => fileInput.current?.click()}>
+            Choose an .ovpn file…
+          </button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".ovpn"
+            hidden
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              // Reset so choosing the same file again fires change again.
+              event.currentTarget.value = "";
+              if (file) void store.importProfile(file);
+            }}
+          />
+        </div>
+      </div>
+    </section>
   );
 });
 
-/** One profile: name, status, connect button, DNS servers, warnings and the domain list. */
+/** One profile: name, status, connect button, DNS servers, warnings, the domain list and removal. */
 export const ProfileCard = observer(function ProfileCard({
   store,
   profile,
@@ -65,7 +109,7 @@ export const ProfileCard = observer(function ProfileCard({
         </span>
         <button
           type="button"
-          className="vpn-connect"
+          className={`vpn-connect ${isActive ? "" : "button-primary"}`}
           onClick={() => void (isActive ? store.disconnect(id) : store.connect(id))}
         >
           {isActive ? "Disconnect" : "Connect"}
@@ -84,6 +128,10 @@ export const ProfileCard = observer(function ProfileCard({
         </ul>
       )}
 
+      <h4 className="vpn-label">Domains that use this VPN</h4>
+      {profile.domains.length === 0 && (
+        <p className="vpn-hint">No domains yet. Add one, or no name uses this VPN.</p>
+      )}
       <ul className="vpn-domains" aria-label={`Domains of ${id}`}>
         {profile.domains.map((entry) => (
           <li key={`${entry.source}:${entry.domain}`} className="vpn-domain">
@@ -129,7 +177,7 @@ export const ProfileCard = observer(function ProfileCard({
         </label>
         <input
           id={inputId}
-          className="vpn-domain-input"
+          className="vpn-domain-input vpn-text-input"
           type="text"
           placeholder="example.com"
           autoComplete="off"
@@ -140,10 +188,38 @@ export const ProfileCard = observer(function ProfileCard({
         <button type="submit" className="vpn-add-domain-button">
           Add domain
         </button>
+      </form>
+
+      <div className="vpn-profile-footer">
         <button type="button" className="vpn-reset" onClick={() => void store.resetDomains(id)}>
           Reset to company list
         </button>
-      </form>
+        {store.removalAsked === id ? (
+          <div className="vpn-row" role="group" aria-label={`Remove ${id}?`}>
+            <span>Remove {id} and its saved keys?</span>
+            <button type="button" onClick={() => store.askRemoval(undefined)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="button-danger vpn-remove-confirm"
+              onClick={() => void store.removeProfile(id)}
+            >
+              Remove
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="button-danger vpn-remove"
+            disabled={isActive}
+            title={isActive ? "Disconnect before you remove this profile" : undefined}
+            onClick={() => store.askRemoval(id)}
+          >
+            Remove profile
+          </button>
+        )}
+      </div>
     </article>
   );
 });

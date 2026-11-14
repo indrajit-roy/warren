@@ -80,7 +80,11 @@ window  --pipe-->  tray process  --socket-->  root helper  -->  openvpn (one for
 | `src/vpn-store.ts`, `src/VpnSection.tsx` | The VPN section of the window.                                                                                                                                                                          |
 
 - **Tray menu**: one check item for each profile. Many profiles can be on together.
-- **Window**: connect and disconnect, import an `.ovpn` file, and edit the domain list of each profile.
+- **Window**: connect and disconnect, add a profile (from a Pritunl link or an `.ovpn` file), remove a
+  profile, and edit the domain list of each profile.
+- **Pritunl link**: the tray process downloads the profiles of a temporary link
+  (`pritunl://host/ku/...`) with the `curl` of macOS, which checks the server's certificate. Each
+  profile gets the server name from its Pritunl header, and passes the same check as a file.
 - **Split DNS**: for each connected profile, the helper adds one rule to the temporary system
   settings: "names that end in these domains go to the DNS server of this tunnel". It never changes
   the default DNS. See the rules with `scutil --dns`.

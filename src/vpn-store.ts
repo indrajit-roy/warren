@@ -29,6 +29,8 @@ export type VpnProfile = z.infer<typeof profileSchema>;
 
 const viewSchema = z.object({
   error: z.string().nullable(),
+  /** True while the core downloads the profiles of a link. */
+  importing: z.boolean(),
   profiles: z.array(profileSchema),
 });
 export type VpnView = z.infer<typeof viewSchema>;
@@ -86,6 +88,8 @@ type VpnCommand =
   | { cmd: "connect"; profile: string }
   | { cmd: "disconnect"; profile: string }
   | { cmd: "import"; name: string; config: string }
+  | { cmd: "import_link"; link: string }
+  | { cmd: "remove"; profile: string }
   | ({ cmd: "set_overrides"; profile: string } & DomainOverrides);
 
 /**
@@ -102,6 +106,10 @@ export class VpnStore {
   commandError: string | undefined = undefined;
   /** Text typed in the "Add domain" input, for each profile id. */
   domainDrafts = new Map<string, string>();
+  /** Text typed in the "Pritunl link" input. */
+  linkDraft = "";
+  /** The profile for which the page asks "Remove this profile?", if there is one. */
+  removalAsked: string | undefined = undefined;
 
   constructor() {
     makeAutoObservable(this);
@@ -123,9 +131,38 @@ export class VpnStore {
     }
   }
 
-  /** Stores a validated view. */
+  /** Stores a validated view. It clears the link input when an import from a link ends well. */
   setView(view: VpnView): void {
+    if (this.view?.importing && !view.importing && !view.error) this.linkDraft = "";
     this.view = view;
+  }
+
+  /** Stores the text of the "Pritunl link" input. */
+  setLinkDraft(text: string): void {
+    this.linkDraft = text;
+  }
+
+  /**
+   * Asks the core to download and import each profile of the link in the input.
+   *
+   * @example
+   * store.setLinkDraft("pritunl://vpn.example.com/ku/AbCd");
+   * await store.importLink(); // the core emits "vpn-changed" with importing: true
+   */
+  async importLink(): Promise<void> {
+    const link = this.linkDraft.trim();
+    if (link) await this.send({ cmd: "import_link", link });
+  }
+
+  /** Shows the "Remove this profile?" question for a profile, or hides it with `undefined`. */
+  askRemoval(profileId: string | undefined): void {
+    this.removalAsked = profileId;
+  }
+
+  /** Asks the core to delete a saved profile and the user's domain changes for it. */
+  async removeProfile(profileId: string): Promise<void> {
+    this.askRemoval(undefined);
+    await this.send({ cmd: "remove", profile: profileId });
   }
 
   /** Gives the draft text of the "Add domain" input of a profile. */

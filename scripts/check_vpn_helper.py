@@ -108,9 +108,14 @@ def main():
         assert answer["event"] == "state", answer
         bad = helper.request({"cmd": "import", "name": name + "-bad", "config": config + "\nup /bin/sh\n"})
         assert bad["event"] == "error" and "not allowed" in bad["message"], bad
+    extra = helper.request({"cmd": "import", "name": profiles[0][0] + "-extra", "config": config})
+    assert profiles[0][0] + "-extra" in [profile["id"] for profile in extra["profiles"]], extra
+    gone = helper.request({"cmd": "remove", "profile": profiles[0][0] + "-extra"})
+    assert profiles[0][0] + "-extra" not in [profile["id"] for profile in gone["profiles"]], gone
+    assert helper.request({"cmd": "remove", "profile": "No-Such-Profile"})["event"] == "error"
     bad = helper.request({"cmd": "connect", "profile": profiles[0][0], "domains": ["x.com\nd.add Evil"]})
     assert bad["event"] == "error", bad
-    print("import: good profiles saved; a profile with a script and a bad domain are refused")
+    print("import: good profiles saved and one removed; a profile with a script and a bad domain are refused")
 
     for name, _, domain, host in profiles:
         assert not resolves(host), f"{host} must not resolve before the tunnel is up"

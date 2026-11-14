@@ -26,6 +26,10 @@ pub enum Request {
         name: String,
         config: String,
     },
+    /// Deletes a saved profile. The profile must be disconnected.
+    Remove {
+        profile: String,
+    },
     /// Starts a tunnel. `domains` are the names that go to the DNS server of this tunnel.
     Connect {
         profile: String,
