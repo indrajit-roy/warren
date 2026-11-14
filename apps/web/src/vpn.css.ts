@@ -1,4 +1,4 @@
-import { style, styleVariants } from "@vanilla-extract/css";
+import { keyframes, style, styleVariants } from "@vanilla-extract/css";
 import { vars } from "./theme.css.ts";
 import { dotted, hint } from "./ui.css.ts";
 
@@ -67,32 +67,71 @@ export const status = styleVariants({
 
 export const dns = style([oneLine, wideOnly, { fontSize: 12.5, color: vars.color.ink2 }]);
 
+/** How far the knob of the connect switch moves, in pixels. The page script needs it too. */
+export const knobTravel = 14;
+const knobSize = 14;
+const overshoot = "cubic-bezier(0.3, 1.3, 0.5, 1)";
+
 const switchBase = style({
   position: "relative",
   width: 32,
   height: 18,
   borderRadius: 999,
-  transition: "background 0.15s",
-  "::after": {
-    content: '""',
-    position: "absolute",
-    top: 2,
-    left: 2,
-    width: 14,
-    height: 14,
-    borderRadius: "50%",
-    background: "#ffffff",
-    boxShadow: "0 1px 2px rgb(0 0 0 / 25%)",
-    transition: "transform 0.15s",
-  },
-  selectors: { '&[aria-checked="true"]::after': { transform: "translateX(14px)" } },
+  transition: "background 0.3s",
 });
 
-/** The connect switch. `busy` is the amber look while the tunnel comes up. */
+const shake = keyframes({
+  "25%": { transform: "translateX(-3px)" },
+  "50%": { transform: "translateX(2px)" },
+  "75%": { transform: "translateX(-1px)" },
+});
+const failFade = keyframes({
+  "0%, 70%": { background: vars.color.down },
+  "100%": { background: vars.color.fillStrong },
+});
+
+/**
+ * The connect switch. `busy` is the amber look while the tunnel comes up. `failed` is red for
+ * a moment and shakes one time, then it looks the same as `off`.
+ */
 export const connectSwitch = styleVariants({
   off: [switchBase, { background: vars.color.fillStrong }],
   busy: [switchBase, { background: vars.color.warn }],
   on: [switchBase, { background: vars.color.up }],
+  failed: [
+    switchBase,
+    {
+      background: vars.color.fillStrong,
+      animation: `${failFade} 1.6s ease-out, ${shake} 0.36s 0.26s`,
+    },
+  ],
+});
+
+/**
+ * The white knob of the connect switch. It grows a little under the pointer and becomes a
+ * short pill when pressed. An "on" knob moves left by the same amount, so it stays in the track.
+ */
+export const switchKnob = style({
+  position: "absolute",
+  top: 2,
+  left: 2,
+  width: knobSize,
+  height: knobSize,
+  borderRadius: 999,
+  background: "#ffffff",
+  boxShadow: "0 1px 2px rgb(0 0 0 / 25%)",
+  transition: `transform 0.4s ${overshoot}, width 0.2s ${overshoot}`,
+  selectors: {
+    [`${switchBase}[aria-checked="true"] &`]: { transform: `translateX(${knobTravel}px)` },
+    [`${switchBase}:hover &`]: { width: knobSize + 2 },
+    [`${switchBase}[aria-checked="true"]:hover &`]: {
+      transform: `translateX(${knobTravel - 2}px)`,
+    },
+    [`${switchBase}:active &`]: { width: knobSize + 5 },
+    [`${switchBase}[aria-checked="true"]:active &`]: {
+      transform: `translateX(${knobTravel - 5}px)`,
+    },
+  },
 });
 
 /** The small arrow that opens and closes the details of a profile. */

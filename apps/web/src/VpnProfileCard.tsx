@@ -1,5 +1,5 @@
 import { observer } from "mobx-react-lite";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   button,
   compact,
@@ -171,6 +171,42 @@ export const DomainEditor = observer(function DomainEditor({
 });
 
 /**
+ * Moves the knob of a switch to and fro while `isBusy` is true. When the wait ends, the knob
+ * goes from the place where it is to its new side, so it does not jump.
+ *
+ * @example
+ * const knobRef = useKnobMotion(status.kind === "connecting");
+ * <span ref={knobRef} className={styles.switchKnob} />
+ */
+function useKnobMotion(isBusy: boolean) {
+  const knobRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const knob = knobRef.current;
+    if (!isBusy || !knob || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const left = { transform: "translateX(0)", width: "14px" };
+    const right = { transform: `translateX(${styles.knobTravel}px)`, width: "14px" };
+    const middle = { transform: `translateX(${styles.knobTravel / 2 - 2}px)`, width: "18px" };
+    const loop = knob.animate([left, middle, right], {
+      duration: 620,
+      iterations: Infinity,
+      direction: "alternate",
+      easing: "ease-in-out",
+    });
+    return () => {
+      const now = getComputedStyle(knob);
+      const from = { transform: now.transform, width: now.width };
+      loop.cancel();
+      const isOn = knob.parentElement?.getAttribute("aria-checked") === "true";
+      knob.animate([from, isOn ? right : left], {
+        duration: 460,
+        easing: "cubic-bezier(0.3, 1.3, 0.5, 1)",
+      });
+    };
+  }, [isBusy]);
+  return knobRef;
+}
+
+/**
  * One profile: a row with the name, status, DNS servers and the connect switch. A click on the
  * row opens the details: skipped routes, the domains (quiet text until "Edit") and removal.
  */
@@ -189,7 +225,13 @@ export const ProfileCard = observer(function ProfileCard({
   const isActive = status.kind === "connecting" || status.kind === "connected";
   const enabledDomains = profile.domains.filter((entry) => entry.enabled);
   const offCount = profile.domains.length - enabledDomains.length;
-  const switchLook = status.kind === "connecting" ? "busy" : isActive ? "on" : "off";
+  const switchLooks = {
+    off: "off",
+    connecting: "busy",
+    connected: "on",
+    failed: "failed",
+  } as const;
+  const knobRef = useKnobMotion(status.kind === "connecting");
 
   return (
     <article className="vpn-profile" aria-labelledby={headingId} data-profile={id}>
@@ -217,12 +259,14 @@ export const ProfileCard = observer(function ProfileCard({
           role="switch"
           aria-checked={isActive}
           aria-label={`${id} VPN`}
-          className={`${styles.connectSwitch[switchLook]} vpn-connect`}
+          className={`${styles.connectSwitch[switchLooks[status.kind]]} vpn-connect`}
           onClick={(event) => {
             event.stopPropagation();
             void (isActive ? store.disconnect(id) : store.connect(id));
           }}
-        />
+        >
+          <span ref={knobRef} className={styles.switchKnob} />
+        </button>
         <button
           type="button"
           className={styles.detailToggle}
