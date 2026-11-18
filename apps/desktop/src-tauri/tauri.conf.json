@@ -18,6 +18,9 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
+    "macOS": {
+      "signingIdentity": "-"
+    },
     "resources": {
       "../../../vpn-helper/target/release/tinytunl-vpnd": "vpn/tinytunl-vpnd",
       "../../../vendor/openvpn/openvpn": "vpn/openvpn",

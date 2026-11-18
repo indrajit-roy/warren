@@ -12,7 +12,8 @@
     "app:build": "cargo build --release --manifest-path vpn-helper/Cargo.toml && pnpm --filter @tinytunl/desktop run build",
     "app:dev:expo": "pnpm --filter @tinytunl/desktop run dev:expo",
     "app:build:expo": "cargo build --release --manifest-path vpn-helper/Cargo.toml && pnpm --filter @tinytunl/desktop run build:expo",
-    "app:check": "python3 scripts/check_app.py",
+    "app:package": "bash scripts/package.sh",
+    "app:check":"python3 scripts/check_app.py",
     "app:bench": "python3 scripts/bench_memory.py"
   },
   "devDependencies": {
