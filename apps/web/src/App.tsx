@@ -3,10 +3,10 @@ import { useState } from "react";
 import * as styles from "./App.css.ts";
 import { ReleaseList } from "./ReleaseList.tsx";
 import { ThemeToggle } from "./ThemeToggle.tsx";
-import type { ThemeStore } from "@control-plane/core/theme-store";
+import type { ThemeStore } from "@tinytunl/core/theme-store";
 import { spacer } from "./ui.css.ts";
 import { VpnSection } from "./VpnSection.tsx";
-import type { VpnStore } from "@control-plane/core/vpn-store";
+import type { VpnStore } from "@tinytunl/core/vpn-store";
 
 const tabs = [
   { id: "vpn", label: "VPN" },
@@ -29,7 +29,7 @@ export const App = observer(function App({
   return (
     <main className={`${styles.app} app`}>
       <header className={styles.bar}>
-        <h1>Control Plane</h1>
+        <h1>TinyTunl</h1>
         <nav className={styles.tabs} role="tablist">
           {tabs.map((tab) => (
             <button

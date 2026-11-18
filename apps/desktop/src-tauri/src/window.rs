@@ -93,7 +93,7 @@ fn handle_message(app: &AppHandle, message: Message) {
             }
         }
         Message::Eval(script) => {
-            if std::env::var_os("CONTROL_PLANE_AUTOMATION").is_some() {
+            if std::env::var_os("TINYTUNL_AUTOMATION").is_some() {
                 let _ = window.eval(script);
             }
         }
@@ -133,7 +133,7 @@ pub fn run(context: tauri::Context, theme: Theme) {
             let handle = app.handle();
             handle.set_theme(Some(theme));
             WebviewWindowBuilder::new(handle, MAIN_WINDOW, WebviewUrl::default())
-                .title("Control Plane")
+                .title("TinyTunl")
                 .inner_size(900.0, 640.0)
                 .build()?
                 .set_focus()?;

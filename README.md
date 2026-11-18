@@ -1,11 +1,11 @@
-# Control Plane MVP
+# TinyTunl MVP
 
 A tray app made with Tauri 2, React, MobX and TanStack Query. It shows how to keep memory low
 when only the tray is active.
 
 ## What it does
 
-- **Tray menu** (native, no web view): Open Control Plane, Dark Mode (a check item), Quit.
+- **Tray menu** (native, no web view): Open TinyTunl, Dark Mode (a check item), Quit.
 - **Main window**: a button that toggles light and dark mode, and a list of data from a public
   server (the latest Tauri releases from the GitHub API).
 - The theme is the same in the tray and the window. A change in one shows in the other.
@@ -61,7 +61,7 @@ open.
   A custom tray panel made with web technology would cost about as much as the main window.
 - **"Theme" means the theme of this app.** The app does not change the theme of macOS.
 - **The first theme is the theme of the system.** After that the app keeps the user's choice in
-  `~/Library/Application Support/dev.controlplane.mvp/theme`.
+  `~/Library/Application Support/dev.tinytunl.mvp/theme`.
 - **The app opens the window at start.** `--hidden` starts the tray only (for launch at login).
 
 ## VPN
@@ -75,7 +75,7 @@ window  --pipe-->  tray process  --socket-->  root helper  -->  openvpn (one for
 
 | Part                                                            | Job                                                                                                                                                                                                     |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `vpn-helper/`                                                   | Root helper `control-plane-vpnd`. It runs `openvpn`, and it owns the DNS rule and the routes of each tunnel. launchd starts it on demand, and it exits when no tunnel is up and no client is connected. |
+| `vpn-helper/`                                                   | Root helper `tinytunl-vpnd`. It runs `openvpn`, and it owns the DNS rule and the routes of each tunnel. launchd starts it on demand, and it exits when no tunnel is up and no client is connected. |
 | `apps/desktop/src-tauri/src/vpn.rs`                             | Tray process side: the company domain list (`apps/desktop/src-tauri/mock/vpn-domains.json`), the user's changes, and the link to the helper.                                                            |
 | `packages/core/src/vpn-store.ts`, `apps/web/src/VpnSection.tsx` | The VPN section of the window.                                                                                                                                                                          |
 
@@ -139,7 +139,7 @@ Limits of these numbers:
 | ---------------------------------------- | ------------------------------------------------------------------------------ |
 | `vp install`                             | Installs the packages.                                                         |
 | `vp run app:dev`                         | Runs the app in development mode.                                              |
-| `vp run app:build`                       | Builds `apps/desktop/src-tauri/target/release/bundle/macos/Control Plane.app`. |
+| `vp run app:build`                       | Builds `apps/desktop/src-tauri/target/release/bundle/macos/TinyTunl.app`. |
 | `vp run app:check`                       | End-to-end check of the built app. It needs no screen.                         |
 | `vp run app:bench`                       | Memory benchmark of the built app.                                             |
 | `cargo test` in `apps/desktop/src-tauri` | Test of the pipe messages.                                                     |
@@ -173,7 +173,7 @@ page only.
 
 ### Automation channel
 
-When the environment variable `CONTROL_PLANE_AUTOMATION` is set, the tray process reads action
+When the environment variable `TINYTUNL_AUTOMATION` is set, the tray process reads action
 names from standard input: `open-window`, `close-window`, `toggle-theme`, `quit`, and
 `eval <script>` (runs a script in the web page). The check and the benchmark use this. Without the
 variable, the app ignores standard input.

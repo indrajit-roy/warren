@@ -1,12 +1,12 @@
 [package]
-name = "control-plane"
+name = "tinytunl"
 version = "0.1.0"
-description = "Control Plane MVP: a tray app with an on-demand main window"
+description = "TinyTunl MVP: a tray app with an on-demand main window"
 edition = "2024"
 rust-version = "1.90"
 
 [lib]
-name = "control_plane_lib"
+name = "tinytunl_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

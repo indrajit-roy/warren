@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Control Plane",
-    "slug": "control-plane",
+    "name": "TinyTunl",
+    "slug": "tinytunl",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",

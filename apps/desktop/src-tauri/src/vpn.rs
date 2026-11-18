@@ -336,8 +336,8 @@ fn send(app: &AppHandle, request: &Request) {
     }
 }
 
-const INSTALLED_HELPER: &str = "/Library/PrivilegedHelperTools/dev.controlplane.vpnd";
-const INSTALLED_OPENVPN: &str = "/Library/Application Support/ControlPlane/bin/openvpn";
+const INSTALLED_HELPER: &str = "/Library/PrivilegedHelperTools/dev.tinytunl.vpnd";
+const INSTALLED_OPENVPN: &str = "/Library/Application Support/TinyTunl/bin/openvpn";
 
 /// True when the two files exist and have the same content.
 fn same_content(first: &Path, second: &Path) -> bool {
@@ -377,7 +377,7 @@ fn bundled_vpn_parts(app: &AppHandle) -> Option<PathBuf> {
 fn helper_is_current(parts: &Path) -> bool {
     Path::new(SOCKET_PATH).exists()
         && same_content(
-            &parts.join("control-plane-vpnd"),
+            &parts.join("tinytunl-vpnd"),
             Path::new(INSTALLED_HELPER),
         )
         && same_content(&parts.join("openvpn"), Path::new(INSTALLED_OPENVPN))
@@ -392,7 +392,7 @@ fn install_helper(parts: &Path) -> Result<(), String> {
             "-e",
             "on run arguments",
             "-e",
-            r#"do shell script "/bin/bash " & quoted form of item 1 of arguments with prompt "Control Plane needs to install its VPN helper." with administrator privileges"#,
+            r#"do shell script "/bin/bash " & quoted form of item 1 of arguments with prompt "TinyTunl needs to install its VPN helper." with administrator privileges"#,
             "-e",
             "end run",
         ])
@@ -713,7 +713,7 @@ mod tests {
 
     #[test]
     fn same_content_is_true_only_for_equal_files() {
-        let dir = std::env::temp_dir().join(format!("control-plane-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tinytunl-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let file = |name: &str, content: &[u8]| {
             let path = dir.join(name);

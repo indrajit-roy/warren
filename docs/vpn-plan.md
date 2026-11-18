@@ -1,8 +1,8 @@
-# Plan: VPN in Control Plane
+# Plan: VPN in TinyTunl
 
 ## Goals
 
-1. Replace Tunnelblick (and the Pritunl app) with a light client inside Control Plane. It must run the
+1. Replace Tunnelblick (and the Pritunl app) with a light client inside TinyTunl. It must run the
    same OpenVPN profiles with the same stability.
 2. Company VPNs (Staging, and Util which is prod) work together with Tailscale. Company names go to
    the company DNS server. All other names, and Tailscale names, stay as they are.
@@ -19,7 +19,7 @@ tray process (always on, about 15 MiB)
   owns the VPN settings: company domain list (mock JSON) + user changes
       |  local socket, one JSON line for each message
       v
-root helper `control-plane-vpnd` (new; starts on demand, stops when no tunnel is up)
+root helper `tinytunl-vpnd` (new; starts on demand, stops when no tunnel is up)
   starts and stops `openvpn`, adds and removes the DNS rule, guards the routes
       |
       v
@@ -45,7 +45,7 @@ The helper is the trust boundary, because it runs as root.
 - **Hooks**: the helper gives `openvpn` its own hook (the helper program itself in a `hook` mode).
   `openvpn` calls it when a tunnel goes up or down, with the DNS servers and routes that the server sent.
 - **DNS rule**: one entry for each connected profile in the system's temporary settings
-  (`State:/Network/Service/control-plane-<profile>/DNS`), with the company DNS server and the profile's
+  (`State:/Network/Service/tinytunl-<profile>/DNS`), with the company DNS server and the profile's
   domain list. The helper never changes the default rule. It uses only a DNS server that is inside the
   tunnel's routes, so it ignores a public server such as `8.8.8.8`.
 - **Route guard**: the helper adds the routes itself. It skips a route that overlaps Tailscale
@@ -89,14 +89,14 @@ DomainEntry  { domain, source: "company" | "user", enabled }
 ### Tray menu (native)
 
 ```
-Open Control Plane
+Open TinyTunl
 Dark Mode
 ---
 VPN
   [x] Staging     connected
   [ ] Util (prod) off
 ---
-Quit Control Plane
+Quit TinyTunl
 ```
 
 Each profile is a check item. A click turns it on or off. Many profiles can be on at the same time.
@@ -154,7 +154,7 @@ Each step ends with a check that must pass before the next step starts.
   or a force quit of the app leaves no tunnel. The root check and a `kill -9` of the real app prove it.
 - The root check, the install check and the app end-to-end check all pass with these changes.
 - Step 5: Tunnelblick and Pritunl are removed from the owner's Mac. The three `.ovpn` profiles are
-  in `~/Library/Application Support/ControlPlane/profile-backup` (the checks need that path now).
+  in `~/Library/Application Support/TinyTunl/profile-backup` (the checks need that path now).
   Way back: `brew install --cask tunnelblick` or `pritunl`, then import those files.
 
 ## Shortcuts in the POC, and when to remove them

@@ -15,9 +15,9 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_BINARY = os.path.join(
-    HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/Control Plane.app/Contents/MacOS/control-plane"
+    HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/TinyTunl.app/Contents/MacOS/tinytunl"
 )
-THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.controlplane.mvp/theme")
+THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.tinytunl.mvp/theme")
 REPORT_SCRIPT = (
     "window.__TAURI_INTERNALS__.invoke('report', {text: JSON.stringify({"
     "button: document.querySelector('.theme-toggle')?.textContent ?? null,"
@@ -55,7 +55,7 @@ def main():
         stdin=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env={**os.environ, "CONTROL_PLANE_AUTOMATION": "1"},
+        env={**os.environ, "TINYTUNL_AUTOMATION": "1"},
     )
 
     def send(line, wait_seconds=2):

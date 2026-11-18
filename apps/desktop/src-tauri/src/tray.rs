@@ -241,7 +241,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&MenuItem::with_id(
         app,
         "open-window",
-        "Open Control Plane",
+        "Open TinyTunl",
         true,
         no_key,
     )?)?;
@@ -283,7 +283,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&MenuItem::with_id(
         app,
         "quit",
-        "Quit Control Plane",
+        "Quit TinyTunl",
         true,
         no_key,
     )?)?;
@@ -306,7 +306,7 @@ pub fn refresh_menu(app: &AppHandle) {
 /// Makes the tray icon. `refresh_menu` gives it its menu.
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
-        .tooltip("Control Plane")
+        .tooltip("TinyTunl")
         .on_menu_event(|app, event| {
             if let Some(action) = Action::parse(event.id.as_ref()) {
                 perform(app, action);
@@ -338,7 +338,7 @@ pub fn run(context: tauri::Context, open_at_start: bool) {
             // no tunnel runs.
             vpn::refresh(handle);
 
-            if std::env::var_os("CONTROL_PLANE_AUTOMATION").is_some() {
+            if std::env::var_os("TINYTUNL_AUTOMATION").is_some() {
                 listen_for_automation(handle.clone());
             }
             if open_at_start {

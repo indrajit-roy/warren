@@ -19,10 +19,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_BINARY = os.path.join(
-    HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/Control Plane.app/Contents/MacOS/control-plane"
+    HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/TinyTunl.app/Contents/MacOS/tinytunl"
 )
 OVERRIDES_FILE = os.path.expanduser(
-    "~/Library/Application Support/dev.controlplane.mvp/vpn-overrides.json"
+    "~/Library/Application Support/dev.tinytunl.mvp/vpn-overrides.json"
 )
 REPORT_SCRIPT = (
     "window.__TAURI_INTERNALS__.invoke('report', {text: JSON.stringify("
@@ -85,7 +85,7 @@ def main():
 
     tray = subprocess.Popen(
         [APP_BINARY], stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        env={**os.environ, "CONTROL_PLANE_AUTOMATION": "1"},
+        env={**os.environ, "TINYTUNL_AUTOMATION": "1"},
     )
 
     def send(line, wait_seconds=1.5):
@@ -158,9 +158,9 @@ def main():
 
         send("quit", 5)
         assert tray.poll() == 0, "the tray process must quit"
-        wait_until(lambda: not running("ControlPlane/bin/openvpn"), "quit must stop all tunnels", 10)
+        wait_until(lambda: not running("TinyTunl/bin/openvpn"), "quit must stop all tunnels", 10)
         assert first_domain not in dns_table() and not resolves(first_host)
-        wait_until(lambda: not running("PrivilegedHelperTools/dev.controlplane.vpnd"), "the helper must exit when idle", 40)
+        wait_until(lambda: not running("PrivilegedHelperTools/dev.tinytunl.vpnd"), "the helper must exit when idle", 40)
         print("quit: tunnels, DNS rules and the helper are all gone")
         print("ALL CHECKS PASSED")
     finally:

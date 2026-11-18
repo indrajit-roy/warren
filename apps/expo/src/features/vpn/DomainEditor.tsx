@@ -1,7 +1,7 @@
 import { observer } from "mobx-react-lite";
 import { StyleSheet, Text, TextInput, View } from "react-native";
-import type { VpnProfile } from "@control-plane/core/vpn-store";
-import { vpnStore } from "@control-plane/core/vpn-store";
+import type { VpnProfile } from "@tinytunl/core/vpn-store";
+import { vpnStore } from "@tinytunl/core/vpn-store";
 import { Button } from "../../common/Button";
 import { Checkbox } from "../../common/Checkbox";
 import { shared } from "../../common/styles";

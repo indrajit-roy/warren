@@ -1,13 +1,13 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Control Plane",
+  "productName": "TinyTunl",
   "version": "0.1.0",
-  "identifier": "dev.controlplane.mvp",
+  "identifier": "dev.tinytunl.mvp",
   "build": {
     "frontendDist": "../../web/dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "pnpm --filter @control-plane/web run dev",
-    "beforeBuildCommand": "pnpm --filter @control-plane/web run build"
+    "beforeDevCommand": "pnpm --filter @tinytunl/web run dev",
+    "beforeBuildCommand": "pnpm --filter @tinytunl/web run build"
   },
   "app": {
     "windows": [],
@@ -19,7 +19,7 @@
     "active": true,
     "targets": ["app"],
     "resources": {
-      "../../../vpn-helper/target/release/control-plane-vpnd": "vpn/control-plane-vpnd",
+      "../../../vpn-helper/target/release/tinytunl-vpnd": "vpn/tinytunl-vpnd",
       "../../../vendor/openvpn/openvpn": "vpn/openvpn",
       "../../../scripts/install_vpn_helper.sh": "vpn/install_vpn_helper.sh"
     },

@@ -23,10 +23,10 @@ INSTALL_DIALOG = "osascript.*install_vpn_helper.sh"
 
 
 def main():
-    assert not os.path.exists("/Library/PrivilegedHelperTools/dev.controlplane.vpnd"), "uninstall the helper first"
+    assert not os.path.exists("/Library/PrivilegedHelperTools/dev.tinytunl.vpnd"), "uninstall the helper first"
     tray = subprocess.Popen(
         [APP_BINARY], stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        env={**os.environ, "CONTROL_PLANE_AUTOMATION": "1"},
+        env={**os.environ, "TINYTUNL_AUTOMATION": "1"},
     )
 
     def send(line, wait_seconds=1.5):

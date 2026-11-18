@@ -1,4 +1,4 @@
-//! The root helper of Control Plane.
+//! The root helper of TinyTunl.
 //!
 //! launchd starts it when a client opens the socket. It runs one OpenVPN process for each connected
 //! profile, and it owns the DNS rule and the routes of each tunnel. It stops when no tunnel is up
@@ -36,11 +36,11 @@ use vpn_helper::{
     protocol::{Event, ProfileState, Request, Route, SOCKET_PATH, Status},
 };
 
-const OPENVPN: &str = "/Library/Application Support/ControlPlane/bin/openvpn";
-const PROFILE_DIR: &str = "/Library/Application Support/ControlPlane/profiles";
-const RUN_DIR: &str = "/var/run/control-plane-vpn";
-const LOG_DIR: &str = "/var/log/control-plane-vpn";
-const DNS_KEY_PREFIX: &str = "State:/Network/Service/control-plane-";
+const OPENVPN: &str = "/Library/Application Support/TinyTunl/bin/openvpn";
+const PROFILE_DIR: &str = "/Library/Application Support/TinyTunl/profiles";
+const RUN_DIR: &str = "/var/run/tinytunl-vpn";
+const LOG_DIR: &str = "/var/log/tinytunl-vpn";
+const DNS_KEY_PREFIX: &str = "State:/Network/Service/tinytunl-";
 const IDLE_BEFORE_EXIT: Duration = Duration::from_secs(20);
 /// Time that tunnels stay up with no client. It lets the app start again (an update) with no drop.
 const OWNER_GONE_BEFORE_STOP: Duration = Duration::from_secs(10);
@@ -678,7 +678,7 @@ fn main() {
         _ => run_helper(),
     };
     if let Err(message) = result {
-        eprintln!("control-plane-vpnd: {message}");
+        eprintln!("tinytunl-vpnd: {message}");
         std::process::exit(1);
     }
 }

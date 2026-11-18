@@ -6,7 +6,7 @@ use std::net::Ipv4Addr;
 use serde::{Deserialize, Serialize};
 
 /// The socket that launchd makes for the helper.
-pub const SOCKET_PATH: &str = "/var/run/control-plane-vpn.sock";
+pub const SOCKET_PATH: &str = "/var/run/tinytunl-vpn.sock";
 
 /// One network that the VPN server asks the client to send through the tunnel.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]

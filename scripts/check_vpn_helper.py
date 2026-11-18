@@ -22,7 +22,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_memory import footprint_mb
 
-SOCKET_PATH = "/var/run/control-plane-vpn.sock"
+SOCKET_PATH = "/var/run/tinytunl-vpn.sock"
 IS_ROOT = os.geteuid() == 0
 
 
@@ -73,10 +73,10 @@ def resolves(host):
 def our_dns_rules():
     """Gives the number of DNS settings entries that the helper owns."""
     listing = subprocess.run(
-        ["scutil"], input="list State:/Network/Service/control-plane-.*/DNS\n",
+        ["scutil"], input="list State:/Network/Service/tinytunl-.*/DNS\n",
         capture_output=True, text=True,
     ).stdout
-    return listing.count("control-plane-")
+    return listing.count("tinytunl-")
 
 
 def route_interface(address):
@@ -147,8 +147,8 @@ def main():
     if not IS_ROOT:
         print("SKIPPED (needs root): memory, kill of OpenVPN, kill of the helper")
     else:
-        helper_pid = process_ids("PrivilegedHelperTools/dev.controlplane.vpnd$")[0]
-        engines = process_ids("ControlPlane/bin/openvpn")
+        helper_pid = process_ids("PrivilegedHelperTools/dev.tinytunl.vpnd$")[0]
+        engines = process_ids("TinyTunl/bin/openvpn")
         print(f"memory with {len(engines)} tunnels: helper {footprint_mb(helper_pid):.1f} MiB, "
               + ", ".join(f"openvpn {footprint_mb(pid):.1f} MiB" for pid in engines))
 
@@ -181,7 +181,7 @@ def main():
         state = helper.request({"cmd": "status"})
         time.sleep(2)
         assert all(p["status"]["kind"] == "off" for p in state["profiles"]), state
-        assert our_dns_rules() == 0 and not process_ids("ControlPlane/bin/openvpn")
+        assert our_dns_rules() == 0 and not process_ids("TinyTunl/bin/openvpn")
         print("helper killed: the new helper removed the old tunnels and DNS rules")
 
     name, _, domain, _ = profiles[0]
@@ -189,7 +189,7 @@ def main():
     helper.wait_for(name, "connected")
     helper.close()
     time.sleep(14)
-    assert our_dns_rules() == 0 and not process_ids("ControlPlane/bin/openvpn"), \
+    assert our_dns_rules() == 0 and not process_ids("TinyTunl/bin/openvpn"), \
         "the helper must stop the tunnels when no client is connected for 10 seconds"
     print("app gone: the helper stopped the tunnels and removed the DNS rules")
     helper = Helper()
@@ -201,7 +201,7 @@ def main():
     helper.close()
     assert our_dns_rules() == 0
     time.sleep(24)
-    assert not process_ids("PrivilegedHelperTools/dev.controlplane.vpnd$"), "the idle helper must exit"
+    assert not process_ids("PrivilegedHelperTools/dev.tinytunl.vpnd$"), "the idle helper must exit"
     helper = Helper()
     assert helper.request({"cmd": "status"})["event"] == "state"
     print("idle: the helper exits with no tunnel and no client, and launchd starts it again on demand")

@@ -1,5 +1,5 @@
 {
-  "name": "@control-plane/core",
+  "name": "@tinytunl/core",
   "version": "0.0.0",
   "private": true,
   "type": "module",
