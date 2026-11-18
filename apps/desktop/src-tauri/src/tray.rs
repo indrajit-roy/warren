@@ -304,18 +304,22 @@ pub fn refresh_menu(app: &AppHandle) {
 }
 
 /// Makes the tray icon. `refresh_menu` gives it its menu.
+///
+/// The icon is a black glyph that fills its whole image (`icons/tray.png`, made from
+/// `icons/tray.svg`). As a template image, macOS sizes it to the menu bar and colors it to match
+/// light and dark menu bars, like the system icons. The full app icon would look small there,
+/// because its tile has a margin and the mark sits inside the tile.
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(tauri::include_image!("icons/tray.png"))
+        .icon_as_template(true)
         .tooltip("TinyTunl")
         .on_menu_event(|app, event| {
             if let Some(action) = Action::parse(event.id.as_ref()) {
                 perform(app, action);
             }
-        });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
-    tray.build(app)?;
+        })
+        .build(app)?;
     Ok(())
 }
 
