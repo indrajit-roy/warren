@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tileFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#EEF2F8"/></linearGradient>
+    <filter id="tileShadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#0B1B44" flood-opacity=".22"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#0B1B44" flood-opacity=".18"/>
+    </filter>
+    <linearGradient id="letter" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3B82F6"/><stop offset="1" stop-color="#1D4ED8"/></linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tileFill)" filter="url(#tileShadow)"/>
+  <path fill="url(#letter)" fill-rule="evenodd" d="M268 262H756A56 56 0 0 1 812 318V356A56 56 0 0 1 756 412H680A28 28 0 0 0 652 440V758A44 44 0 0 1 608 802H416A44 44 0 0 1 372 758V440A28 28 0 0 0 344 412H268A56 56 0 0 1 212 356V318A56 56 0 0 1 268 262Z M447 802V600A65 65 0 0 1 577 600V802Z"/>
+  <circle cx="512" cy="744" r="24" fill="#22D3EE"/>
+</svg>
