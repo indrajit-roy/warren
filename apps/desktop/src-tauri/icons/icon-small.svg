@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Warren app icon for 16 to 32 px: larger opening, thicker ears, no rings, so it stays clear when small. -->
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16308A"/><stop offset=".5" stop-color="#0C1D5E"/><stop offset="1" stop-color="#050B26"/></linearGradient>
+    <linearGradient id="light" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#D3E1FF"/></linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset=".3" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <filter id="tileShadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#050B26" flood-opacity=".32"/></filter>
+    <clipPath id="opening"><circle cx="512" cy="512" r="290"/></clipPath>
+  </defs>
+  <!-- The shadow comes from a plain tile. A gradient that goes through a filter gets visible steps. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#050B26" filter="url(#tileShadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#night)"/>
+  <rect x="116" y="116" width="792" height="792" rx="169" fill="none" stroke="url(#edge)" stroke-width="32"/>
+  <circle cx="512" cy="512" r="290" fill="url(#light)"/>
+  <g clip-path="url(#opening)" fill="#0B1A57">
+    <ellipse cx="444" cy="486" rx="40" ry="124" transform="rotate(-5 444 486)"/>
+    <ellipse cx="580" cy="486" rx="40" ry="124" transform="rotate(5 580 486)"/>
+    <circle cx="512" cy="742" r="156"/>
+  </g>
+</svg>
