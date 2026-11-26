@@ -2,22 +2,56 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use tauri::Theme;
 
-/// Reads a theme from its text name. Example: `parse_theme("dark")` gives `Some(Theme::Dark)`.
-pub fn parse_theme(text: &str) -> Option<Theme> {
-    match text.trim() {
-        "dark" => Some(Theme::Dark),
-        "light" => Some(Theme::Light),
-        _ => None,
+/// The theme setting of the app. The user selects one of the three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    Light,
+    Dark,
+    /// The app has the theme of the system, and changes when the system changes.
+    System,
+}
+
+impl ThemeMode {
+    /// Reads a setting from its text name. Example: `ThemeMode::parse("dark")` gives
+    /// `Some(ThemeMode::Dark)`.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim() {
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            "system" => Some(Self::System),
+            _ => None,
+        }
+    }
+
+    /// Gives the theme to set in Tauri. `None` makes Tauri follow the system.
+    pub fn theme(self) -> Option<Theme> {
+        match self {
+            Self::Light => Some(Theme::Light),
+            Self::Dark => Some(Theme::Dark),
+            Self::System => None,
+        }
+    }
+}
+
+impl fmt::Display for ThemeMode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        })
     }
 }
 
 /// One message on the pipe. Each message is one line of text.
 #[derive(Debug, PartialEq)]
 pub enum Message {
-    /// "The theme is now this." Each side sends it when its user changes the theme.
-    Theme(Theme),
+    /// "The theme setting is now this." Each side sends it when its user changes the setting.
+    Theme(ThemeMode),
     /// Tray to window: come to the front.
     Focus,
     /// Tray to window: close the window.
@@ -45,7 +79,7 @@ impl Message {
             "close" => Some(Self::Close),
             other => other
                 .strip_prefix("theme ")
-                .and_then(parse_theme)
+                .and_then(ThemeMode::parse)
                 .map(Self::Theme),
         }
     }
@@ -70,8 +104,9 @@ mod tests {
     #[test]
     fn each_message_survives_a_trip_through_text() {
         for message in [
-            Message::Theme(Theme::Dark),
-            Message::Theme(Theme::Light),
+            Message::Theme(ThemeMode::Dark),
+            Message::Theme(ThemeMode::Light),
+            Message::Theme(ThemeMode::System),
             Message::Focus,
             Message::Close,
             Message::Eval("document.title".to_owned()),

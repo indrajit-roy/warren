@@ -35,13 +35,13 @@ export const DomainEditor = observer(function DomainEditor({
               <Text
                 testID="vpn-domain-name"
                 numberOfLines={1}
-                style={[shared.body, { color: entry.enabled ? colors.ink : colors.ink3 }]}
+                style={[shared.body, { color: entry.enabled ? colors.ink : colors.ink2 }]}
               >
                 {entry.domain}
               </Text>
             </Checkbox>
             {entry.source === "company" ? (
-              <Text testID="vpn-tag" style={[shared.body, { color: colors.ink3 }]}>
+              <Text testID="vpn-tag" style={[shared.body, { color: colors.ink2 }]}>
                 company
               </Text>
             ) : (

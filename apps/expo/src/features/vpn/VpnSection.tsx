@@ -2,17 +2,21 @@ import { observer } from "mobx-react-lite";
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { vpnStore } from "@warren/core/vpn-store";
-import { Button } from "../../common/Button";
 import { Collapsible } from "../../common/Collapsible";
 import { ErrorNote } from "../../common/ErrorNote";
 import { shared, uiFont } from "../../common/styles";
-import { useColors } from "../../common/theme";
+import { useColors, useGlass } from "../../common/theme";
 import { AddProfile } from "./AddProfile";
+import { AddRow } from "./AddRow";
 import { ProfileRow } from "./ProfileRow";
 
-/** The VPN part of the screen: the heading, the "add a profile" bar and the profile list. */
+/**
+ * The VPN part of the screen: one sheet of glass with the profiles, then the row that adds a
+ * profile. Below the sheet, one line says which names use a VPN.
+ */
 export const VpnSection = observer(function VpnSection() {
   const colors = useColors();
+  const glass = useGlass();
   const [isAdding, setIsAdding] = useState(false);
   const { view } = vpnStore;
   const profiles = view?.profiles ?? [];
@@ -21,49 +25,35 @@ export const VpnSection = observer(function VpnSection() {
 
   return (
     <>
-      <View style={[shared.line, styles.head]}>
-        <Text accessibilityRole="header" style={[shared.title, { color: colors.ink }]}>
-          VPN profiles
-        </Text>
-        <View style={shared.grow} />
-        {!hasNoProfiles && (
-          <Button
-            label={isAdding ? "Close" : "Add profile"}
-            look={isAdding ? "fill" : "accent"}
-            onPress={() => setIsAdding(!isAdding)}
-          />
-        )}
-      </View>
-
       {errors.map((error) => (
         <ErrorNote key={error} text={error} />
       ))}
-      <Collapsible isOpen={isAdding || hasNoProfiles}>
-        <AddProfile />
-      </Collapsible>
-
-      <View style={[shared.surface, styles.list, { backgroundColor: colors.surface }]}>
-        {!view && <Text style={[styles.note, { color: colors.ink3 }]}>Loading VPN profiles…</Text>}
-        {hasNoProfiles && (
-          <Text style={[styles.note, { color: colors.ink3 }]}>
-            No profiles yet. Paste a Pritunl link or choose a file above.
-          </Text>
-        )}
+      <View style={[styles.sheet, glass]}>
+        {!view && <Text style={[styles.note, { color: colors.ink2 }]}>Loading VPN profiles…</Text>}
         {profiles.map((profile) => (
           <ProfileRow key={profile.id} profile={profile} />
         ))}
+        {hasNoProfiles ? (
+          <Text style={[styles.note, { color: colors.ink2 }]}>
+            No profiles yet. Choose a file or paste a link.
+          </Text>
+        ) : (
+          view && <AddRow isOpen={isAdding} onPress={() => setIsAdding(!isAdding)} />
+        )}
+        <Collapsible isOpen={isAdding || hasNoProfiles}>
+          <AddProfile />
+        </Collapsible>
       </View>
-      <Text style={[shared.small, styles.foot, { color: colors.ink3 }]}>
-        A name that ends in a domain of a profile uses the VPN of that profile. All other names use
-        your normal DNS.
+      <Text style={[shared.small, styles.foot, { color: colors.ink2 }]}>
+        Only names in the domains of a profile use its VPN. All other names use your normal DNS.
       </Text>
     </>
   );
 });
 
 const styles = StyleSheet.create({
-  head: { minHeight: 28, marginTop: 8, marginBottom: 12 },
-  list: { padding: 6 },
-  note: { ...uiFont, paddingVertical: 24, textAlign: "center", fontSize: 12 },
-  foot: { marginTop: 12, marginHorizontal: 2, fontWeight: "400" },
+  sheet: { padding: 6, borderRadius: 18 },
+  note: { ...uiFont, paddingTop: 20, paddingBottom: 14, paddingHorizontal: 12, fontSize: 13.5 },
+  // The note must not go over the large mark at the lower right of the window.
+  foot: { marginTop: 16, marginHorizontal: 12, maxWidth: 290 },
 });

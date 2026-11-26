@@ -12,19 +12,20 @@ use std::{
 };
 
 use tauri::{
-    AppHandle, Manager, RunEvent, Theme, Wry,
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    AppHandle, Manager, RunEvent, Wry,
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
 };
 use vpn_helper::protocol::Status;
 
 use crate::{
-    protocol::{Message, parse_theme},
+    protocol::{Message, ThemeMode},
     vpn,
 };
 
 const TRAY_ID: &str = "main";
 const VPN_TOGGLE_PREFIX: &str = "vpn-toggle:";
+const THEME_PREFIX: &str = "theme:";
 
 /// The running window process and the pipe to send it messages.
 struct WindowProcess {
@@ -34,7 +35,7 @@ struct WindowProcess {
 
 /// State that lives as long as the tray does.
 struct TrayState {
-    theme: Mutex<Theme>,
+    theme: Mutex<ThemeMode>,
     window_process: Mutex<Option<WindowProcess>>,
 }
 
@@ -43,23 +44,26 @@ struct TrayState {
 enum Action {
     OpenWindow,
     CloseWindow,
-    ToggleTheme,
+    SetTheme(ThemeMode),
     /// Turns the VPN profile with this id on or off.
     ToggleVpn(String),
     Quit,
 }
 
 impl Action {
-    /// Reads an action from its text name. Example: `Action::parse("vpn-toggle:Util-Server")`.
+    /// Reads an action from its text name. Examples: `Action::parse("vpn-toggle:Util-Server")`,
+    /// `Action::parse("theme:system")`.
     fn parse(name: &str) -> Option<Self> {
         match name.trim() {
             "open-window" => Some(Self::OpenWindow),
             "close-window" => Some(Self::CloseWindow),
-            "toggle-theme" => Some(Self::ToggleTheme),
             "quit" => Some(Self::Quit),
-            other => other
-                .strip_prefix(VPN_TOGGLE_PREFIX)
-                .map(|profile| Self::ToggleVpn(profile.to_owned())),
+            other => match other.strip_prefix(THEME_PREFIX) {
+                Some(theme) => ThemeMode::parse(theme).map(Self::SetTheme),
+                None => other
+                    .strip_prefix(VPN_TOGGLE_PREFIX)
+                    .map(|profile| Self::ToggleVpn(profile.to_owned())),
+            },
         }
     }
 }
@@ -75,15 +79,9 @@ fn perform(app: &AppHandle, action: Action) {
         Action::CloseWindow => {
             tell_window(app, Message::Close);
         }
-        Action::ToggleTheme => {
-            let current = *app.state::<TrayState>().theme.lock().unwrap();
-            let next = if current == Theme::Dark {
-                Theme::Light
-            } else {
-                Theme::Dark
-            };
-            set_theme(app, next);
-            tell_window(app, Message::Theme(next));
+        Action::SetTheme(theme) => {
+            set_theme(app, theme);
+            tell_window(app, Message::Theme(theme));
         }
         Action::ToggleVpn(profile) => vpn::toggle(app, profile),
         Action::Quit => app.exit(0),
@@ -117,22 +115,20 @@ fn theme_file(app: &AppHandle) -> Option<PathBuf> {
         .map(|dir| dir.join("theme"))
 }
 
-/// Gives the saved theme. On first launch there is none, so it gives the theme of the system.
-fn load_theme(app: &AppHandle) -> Theme {
+/// Gives the saved theme setting. On first launch there is none, so the app follows the system.
+fn load_theme(app: &AppHandle) -> ThemeMode {
     let saved = theme_file(app).and_then(|path| fs::read_to_string(path).ok());
     saved
         .as_deref()
-        .and_then(parse_theme)
-        .unwrap_or_else(|| match dark_light::detect() {
-            Ok(dark_light::Mode::Dark) => Theme::Dark,
-            _ => Theme::Light,
-        })
+        .and_then(ThemeMode::parse)
+        .unwrap_or(ThemeMode::System)
 }
 
-/// Makes `theme` the theme of the tray menu and saves it. It does not tell the window process.
-fn set_theme(app: &AppHandle, theme: Theme) {
+/// Makes `theme` the theme setting of the tray menu and saves it. It does not tell the window
+/// process.
+fn set_theme(app: &AppHandle, theme: ThemeMode) {
     *app.state::<TrayState>().theme.lock().unwrap() = theme;
-    app.set_theme(Some(theme));
+    app.set_theme(theme.theme());
     refresh_menu(app);
     if let Some(path) = theme_file(app) {
         let saved = path
@@ -252,10 +248,10 @@ fn listen_for_automation(app: AppHandle) {
     });
 }
 
-/// Makes the tray menu from the current theme and VPN state.
+/// Makes the tray menu from the current theme setting and VPN state.
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let no_key = None::<&str>;
-    let is_dark = *app.state::<TrayState>().theme.lock().unwrap() == Theme::Dark;
+    let current_theme = *app.state::<TrayState>().theme.lock().unwrap();
     let menu = Menu::new(app)?;
     menu.append(&MenuItem::with_id(
         app,
@@ -264,14 +260,22 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         no_key,
     )?)?;
-    menu.append(&CheckMenuItem::with_id(
-        app,
-        "toggle-theme",
-        "Dark Mode",
-        true,
-        is_dark,
-        no_key,
-    )?)?;
+    let theme_menu = Submenu::new(app, "Theme", true)?;
+    for (theme, label) in [
+        (ThemeMode::System, "System"),
+        (ThemeMode::Light, "Light"),
+        (ThemeMode::Dark, "Dark"),
+    ] {
+        theme_menu.append(&CheckMenuItem::with_id(
+            app,
+            format!("{THEME_PREFIX}{theme}"),
+            label,
+            true,
+            theme == current_theme,
+            no_key,
+        )?)?;
+    }
+    menu.append(&theme_menu)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
     let (problem, profiles) = vpn::menu_entries(app);
@@ -358,7 +362,7 @@ pub fn run(context: tauri::Context, open_at_start: bool) {
             handle.set_activation_policy(tauri::ActivationPolicy::Accessory)?;
 
             app.manage(TrayState {
-                theme: Mutex::new(Theme::Light),
+                theme: Mutex::new(ThemeMode::System),
                 window_process: Mutex::new(None),
             });
             // Before anything reads the saved files.

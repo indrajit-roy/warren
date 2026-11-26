@@ -3,17 +3,18 @@ import { listen } from "@tauri-apps/api/event";
 import { makeAutoObservable, runInAction } from "mobx";
 import { z } from "zod";
 
-const themeSchema = z.enum(["light", "dark"]);
+const themeSchema = z.enum(["light", "dark", "system"]);
+/** The theme setting. With "system", the app has the theme of the system. */
 export type Theme = z.infer<typeof themeSchema>;
 
 /**
- * Keeps the current app theme in step with the Rust core.
- * The core owns the theme; this store only mirrors it for the toggle button.
+ * Keeps the theme setting in step with the Rust core.
+ * The core owns the setting; this store only mirrors it for the theme control.
  *
  * @example
  * const store = new ThemeStore();
  * store.start();
- * store.toggle(); // the core flips the theme and emits "theme-changed"
+ * store.select("system"); // the core follows the system and emits "theme-changed"
  */
 export class ThemeStore {
   theme: Theme | undefined = undefined;
@@ -23,7 +24,7 @@ export class ThemeStore {
     makeAutoObservable(this);
   }
 
-  /** Reads the first theme from the core and listens for later changes (tray or window). */
+  /** Reads the setting from the core and listens for later changes (tray or window). */
   async start(): Promise<void> {
     // Subscribe first so a change during the get_theme call is not lost.
     await listen<unknown>("theme-changed", (event) => {
@@ -33,18 +34,18 @@ export class ThemeStore {
     await this.run(() => invoke<unknown>("get_theme"));
   }
 
-  /** Asks the core to switch between light and dark. */
-  async toggle(): Promise<void> {
-    await this.run(() => invoke<unknown>("toggle_theme"));
+  /** Asks the core to use this theme setting. */
+  async select(theme: Theme): Promise<void> {
+    await this.run(() => invoke<unknown>("set_theme", { theme }));
   }
 
-  /** Stores a validated theme value. */
+  /** Stores a validated theme setting. */
   setTheme(theme: Theme): void {
     this.theme = theme;
     this.error = undefined;
   }
 
-  /** Calls a core command that returns a theme, then validates and stores the result or the error. */
+  /** Calls a core command that returns the setting, then validates and stores the result or the error. */
   private async run(command: () => Promise<unknown>): Promise<void> {
     try {
       const theme = themeSchema.parse(await command());

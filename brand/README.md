@@ -34,7 +34,8 @@ The tray glyph has thicker ears than the mark. Use the tray glyph only below 24 
 | Light | `#FFFFFF` to `#D3E1FF` | The opening. Logo on dark backgrounds is `#FFFFFF`. |
 | Glow | `#5B8CFF` | The soft light around the opening. |
 
-The app window keeps its own accent colour (`accent` in `packages/core/src/tokens.ts`).
+The app window uses the same paper, Night and soft Light as the download site, and has a dark
+theme on a deep blue-black (`#0B0F1F`). Its colours are in `packages/core/src/tokens.ts`.
 
 The download site (`apps/web`) is light: warm paper `#FAF8F3`, Night for the headings, and a
 softer Light (`#DCE5F9`) for the large mark. One brighter blue (`#2F5FE3`) marks the key facts below

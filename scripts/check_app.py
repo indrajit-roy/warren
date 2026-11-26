@@ -26,17 +26,17 @@ else:
     THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.warren.mvp/theme")
 # The Expo page marks the parts that the checks use with `testID`, which React Native Web gives
 # as `data-testid`.
-THEME_BUTTON = "document.querySelector('[data-testid=theme-toggle]')"
+THEME_BUTTON = "document.querySelector('[data-testid=theme-menu]')"
 REPORT_SCRIPT = (
     "window.__TAURI_INTERNALS__.invoke('report', {text: JSON.stringify({"
-    f"button: {THEME_BUTTON}?.getAttribute('aria-label') ?? null,"
     # The button is off until the page has the theme from the tray process.
     f"loaded: !!{THEME_BUTTON} && {THEME_BUTTON}.getAttribute('aria-disabled') !== 'true',"
     "header: document.querySelector('[role=heading]')?.textContent ?? null,"
     "pageIsDark: matchMedia('(prefers-color-scheme: dark)').matches,"
     "background: getComputedStyle(document.querySelector('[data-testid=app-page]')).backgroundColor})})"
 )
-CLICK_TOGGLE_SCRIPT = f"{THEME_BUTTON}.click()"
+OPEN_MENU_SCRIPT = f"{THEME_BUTTON}.click()"
+CHOOSE_LIGHT_SCRIPT = "document.querySelector('[data-testid=\"theme-option:light\"]').click()"
 
 
 def window_process_ids(tray_pid):
@@ -85,20 +85,21 @@ def main():
         state = page()
         print("page at start:", state)
         assert state["loaded"] and state["header"] == "Warren", "the page must load"
-        assert state["pageIsDark"] and state["button"] == "Switch to light mode"
+        assert state["pageIsDark"]
         dark_background = state["background"]
 
-        send("eval " + CLICK_TOGGLE_SCRIPT)
+        send("eval " + OPEN_MENU_SCRIPT)
+        send("eval " + CHOOSE_LIGHT_SCRIPT)
         state = page()
-        print("after a click on the window button:", state)
-        assert not state["pageIsDark"] and state["button"] == "Switch to dark mode"
+        print("after a choice of Light in the theme menu of the window:", state)
+        assert not state["pageIsDark"]
         assert state["background"] != dark_background, "the colors must change with the theme"
         assert saved_theme() == "light", "the tray process must get the theme from the window"
 
-        send("toggle-theme")
+        send("theme:dark")
         state = page()
-        print("after the tray menu toggle:", state)
-        assert state["pageIsDark"] and state["button"] == "Switch to light mode"
+        print("after a choice of Dark in the tray menu:", state)
+        assert state["pageIsDark"]
         assert saved_theme() == "dark"
 
         assert len(window_process_ids(tray.pid)) == 1

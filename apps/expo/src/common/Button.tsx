@@ -15,13 +15,15 @@ import { useColors } from "./theme";
  * <Button label="Switch to light mode" look="text" icon={(color) => <ThemeIcon color={color} />} onPress={toggle} />
  *
  * With `icon`, the button shows the icon in the colour of the label, and `label` is only the name
- * that screen readers say.
+ * that screen readers say. With `expanded`, the button opens a menu: it tells screen readers if
+ * the menu is open, and it keeps the soft layer while the menu is open.
  */
 export function Button({
   label,
   icon,
   look = "fill",
   disabled = false,
+  expanded,
   onPress,
   testID,
 }: {
@@ -29,6 +31,7 @@ export function Button({
   icon?: (color: string) => ReactNode;
   look?: "fill" | "accent" | "danger" | "text" | "textAccent" | "textDanger";
   disabled?: boolean;
+  expanded?: boolean;
   onPress: () => void;
   /** A stable name for the end-to-end checks. React Native Web gives it as `data-testid`. */
   testID?: string;
@@ -55,11 +58,14 @@ export function Button({
   const pressStyle = useAnimatedStyle(() => ({
     transform: [{ scale: 1 - pressDepth(grip.value) * 0.04 }],
   }));
-  const layerStyle = useAnimatedStyle(() => ({ opacity: grip.value * 0.14 }));
+  const layerStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(grip.value, expanded ? 0.35 : 0) * 0.14,
+  }));
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={icon ? label : undefined}
+      aria-expanded={expanded}
       testID={testID}
       disabled={disabled}
       onPress={onPress}
@@ -87,7 +93,7 @@ export function Button({
         {icon ? (
           icon(textColor)
         ) : (
-          <Text style={[isText ? shared.small : styles.label, { color: textColor }]}>{label}</Text>
+          <Text style={[isText ? shared.action : styles.label, { color: textColor }]}>{label}</Text>
         )}
       </Animated.View>
     </Pressable>
@@ -95,7 +101,7 @@ export function Button({
 }
 
 const styles = StyleSheet.create({
-  button: { height: 28, paddingHorizontal: 12, borderRadius: 7, justifyContent: "center" },
+  button: { height: 30, paddingHorizontal: 13, borderRadius: 8, justifyContent: "center" },
   // The negative margin keeps the label of a text button in line with the text around it.
   textButton: {
     height: 24,
@@ -106,5 +112,5 @@ const styles = StyleSheet.create({
   },
   iconButton: { alignItems: "center" },
   layer: { height: "auto", paddingHorizontal: 0, marginHorizontal: 0 },
-  label: { ...uiFont, fontSize: 13, fontWeight: "500" },
+  label: { ...uiFont, fontSize: 14, fontWeight: "600" },
 });

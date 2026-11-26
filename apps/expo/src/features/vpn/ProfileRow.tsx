@@ -1,6 +1,6 @@
 import { observer } from "mobx-react-lite";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
 import type { Colors } from "@warren/core/tokens";
 import type { VpnProfile } from "@warren/core/vpn-store";
@@ -34,7 +34,7 @@ const switchPhases: Record<StatusKind, SwitchPhase> = {
 /** Gives the colour of a status. One colour has one meaning in the whole app. */
 function statusColor(kind: StatusKind, colors: Colors): string {
   const byKind = {
-    off: colors.ink3,
+    off: colors.ink2,
     connecting: colors.warn,
     connected: colors.up,
     failed: colors.down,
@@ -43,12 +43,12 @@ function statusColor(kind: StatusKind, colors: Colors): string {
 }
 
 /**
- * One profile: a row with the name, status, DNS servers and the connect switch. A press on the
- * row opens the details: the domains (quiet text until "Edit") and removal.
+ * One profile: a row with the name and the connect switch. Below the name, one line gives the
+ * status in its colour, then the DNS servers of a connected profile or the reason of a failure.
+ * A press on the row opens the details: the domains (quiet text until "Edit") and removal.
  */
 export const ProfileRow = observer(function ProfileRow({ profile }: { profile: VpnProfile }) {
   const colors = useColors();
-  const isWide = useWindowDimensions().width > 560;
   const [isOpen, setIsOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   // The grey block shows only with the pointer over the profile. An open profile has no grey.
@@ -58,6 +58,12 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
   const enabledDomains = profile.domains.filter((entry) => entry.enabled);
   const offCount = profile.domains.length - enabledDomains.length;
   const color = statusColor(status.kind, colors);
+  const statusDetail =
+    status.kind === "failed"
+      ? status.reason
+      : status.kind === "connected" && profile.dnsServers.length > 0
+        ? `DNS ${profile.dnsServers.join(", ")}`
+        : undefined;
 
   return (
     <Animated.View
@@ -66,7 +72,7 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
       onPointerLeave={() => setIsHovered(false)}
       style={[
         styles.profile,
-        { backgroundColor: isHovered ? colors.inset : colors.surface },
+        { backgroundColor: isHovered ? colors.hover : "transparent" },
         colorFade,
       ]}
     >
@@ -79,33 +85,21 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
         style={styles.row}
       >
         <View style={shared.grow}>
-          <Text numberOfLines={1} style={[shared.name, { color: colors.ink }]}>
+          <Text numberOfLines={1} style={[shared.name, { color: colors.title }]}>
             {id}
           </Text>
-          {status.kind === "failed" && (
-            <Text numberOfLines={1} style={[shared.small, { color: colors.down }]}>
-              {status.reason}
+          <Text numberOfLines={1} style={[shared.small, { color: colors.ink2 }]}>
+            <Text testID="vpn-status" style={{ color }}>
+              {statusLabels[status.kind]}
             </Text>
-          )}
-        </View>
-        <View style={[shared.line, styles.statusCell]}>
-          <View style={[styles.dot, { backgroundColor: color }]} />
-          <Text testID="vpn-status" style={[shared.body, { color }]}>
-            {statusLabels[status.kind]}
+            {statusDetail !== undefined && ` · ${statusDetail}`}
           </Text>
         </View>
-        {isWide && (
-          <Text numberOfLines={1} style={[shared.body, styles.dnsCell, { color: colors.ink2 }]}>
-            {status.kind === "connected" && profile.dnsServers.length > 0
-              ? profile.dnsServers.join(", ")
-              : "—"}
-          </Text>
-        )}
         <AsyncSwitch
           label={`${id} VPN`}
           value={isActive}
           phase={switchPhases[status.kind]}
-          onColor={colors.up}
+          onColor={colors.upTrack}
           testID="vpn-connect"
           onChange={() => void (isActive ? vpnStore.disconnect(id) : vpnStore.connect(id))}
         />
@@ -115,7 +109,7 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
       <Collapsible isOpen={isOpen}>
         <View style={styles.detail}>
           <View style={styles.detailLine}>
-            <Text style={[shared.body, styles.term, { color: colors.ink3 }]}>Domains</Text>
+            <Text style={[shared.body, styles.term, { color: colors.ink2 }]}>Domains</Text>
             <View style={shared.grow}>
               {isEditing ? (
                 <DomainEditor profile={profile} onDone={() => setIsEditing(false)} />
@@ -125,12 +119,12 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
                     style={[
                       shared.body,
                       styles.valueText,
-                      { color: enabledDomains.length ? colors.ink2 : colors.ink3 },
+                      { color: enabledDomains.length ? colors.ink : colors.ink2 },
                     ]}
                   >
                     {enabledDomains.map((entry) => entry.domain).join(", ") ||
                       "None. No name uses this VPN."}
-                    {offCount > 0 && <Text style={{ color: colors.ink3 }}> · {offCount} off</Text>}
+                    {offCount > 0 && <Text style={{ color: colors.ink2 }}> · {offCount} off</Text>}
                   </Text>
                   <Button
                     label="Edit"
@@ -143,10 +137,10 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
             </View>
           </View>
           <View style={styles.detailLine}>
-            <Text style={[shared.body, styles.term, { color: colors.ink3 }]}>Profile</Text>
+            <Text style={[shared.body, styles.term, { color: colors.ink2 }]}>Profile</Text>
             {vpnStore.removalAsked === id ? (
               <View style={[shared.line, shared.wrap, shared.grow, styles.valueLine]}>
-                <Text style={[shared.body, { color: colors.ink2 }]}>
+                <Text style={[shared.body, { color: colors.ink }]}>
                   Remove this profile and its saved keys?
                 </Text>
                 <Button label="Cancel" look="fill" onPress={() => vpnStore.askRemoval(undefined)} />
@@ -165,7 +159,7 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
                   onPress={() => vpnStore.askRemoval(id)}
                 />
                 {isActive && (
-                  <Text style={[shared.body, { color: colors.ink3 }]}>Disconnect first.</Text>
+                  <Text style={[shared.body, { color: colors.ink2 }]}>Disconnect first.</Text>
                 )}
               </View>
             )}
@@ -181,22 +175,14 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 14,
-    minHeight: 42,
-    paddingHorizontal: 10,
+    minHeight: 58,
+    paddingHorizontal: 12,
   },
-  profile: { borderRadius: 7 },
-  statusCell: { width: 110, gap: 7 },
-  dnsCell: { width: 100 },
-  dot: { width: 7, height: 7, borderRadius: 4 },
-  detail: {
-    gap: 12,
-    paddingHorizontal: 10,
-    paddingTop: 6,
-    paddingBottom: 12,
-  },
+  profile: { borderRadius: 12 },
+  detail: { gap: 6, paddingHorizontal: 12, paddingBottom: 8 },
   detailLine: { flexDirection: "row", gap: 12 },
-  // Each line of the details is 28 high, so a label is level with the first line of its value.
-  term: { width: 84, lineHeight: 28 },
-  valueLine: { minHeight: 28, columnGap: 14 },
-  valueText: { lineHeight: 20, paddingVertical: 4 },
+  // Each line of the details is 26 high, so a label is level with the first line of its value.
+  term: { width: 76, lineHeight: 26 },
+  valueLine: { minHeight: 26, columnGap: 14 },
+  valueText: { lineHeight: 20, paddingVertical: 3 },
 });

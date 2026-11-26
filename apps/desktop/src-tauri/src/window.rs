@@ -8,38 +8,42 @@ use std::{
     sync::Mutex,
 };
 
-use tauri::{AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
-use crate::protocol::Message;
+use crate::protocol::{Message, ThemeMode};
 
 const MAIN_WINDOW: &str = "main";
 const THEME_CHANGED_EVENT: &str = "theme-changed";
 const VPN_CHANGED_EVENT: &str = "vpn-changed";
 
-/// The theme that the window shows now.
+/// The theme setting that the window has now.
 struct WindowState {
-    theme: Mutex<Theme>,
+    theme: Mutex<ThemeMode>,
     /// The last VPN view from the tray process, or null before the first one.
     vpn: Mutex<serde_json::Value>,
 }
 
-/// Makes `theme` the theme of the window and tells the web page about it.
-fn apply_theme(app: &AppHandle, theme: Theme) {
+/// Makes `theme` the theme setting of the window and tells the web page about it. With
+/// `ThemeMode::System`, the window and the page follow the system from then on.
+fn apply_theme(app: &AppHandle, theme: ThemeMode) {
     *app.state::<WindowState>().theme.lock().unwrap() = theme;
-    app.set_theme(Some(theme));
+    app.set_theme(theme.theme());
     #[cfg(target_os = "linux")]
     let _ = app.run_on_main_thread(move || apply_gtk_theme(theme));
     let _ = app.emit(THEME_CHANGED_EVENT, theme);
 }
 
 /// Linux only: makes the GTK theme of this process match `theme`. It must run on the main thread.
+/// For dark and for system, it gives back the GTK theme that the system had at start.
 ///
 /// Tauri only sets the GTK "prefer dark" flag. WebKitGTK also takes a GTK theme whose name ends in
 /// "-dark" as dark. So with a dark system theme such as "Yaru-dark", the page and the title bar
 /// stay dark. For light, this process uses the light variant ("Yaru"). The system setting does
 /// not change.
 #[cfg(target_os = "linux")]
-fn apply_gtk_theme(theme: Theme) {
+// shortcut: "system" keeps the GTK theme name read at start, so a change of that name while the
+// window is open shows only in the next window. Upgrade if people on Linux report it.
+fn apply_gtk_theme(theme: ThemeMode) {
     use gtk::prelude::GtkSettingsExt;
     use std::sync::OnceLock;
 
@@ -55,7 +59,7 @@ fn apply_gtk_theme(theme: Theme) {
         return;
     };
     let name = match theme {
-        Theme::Light => system_theme.strip_suffix("-dark").unwrap_or(system_theme),
+        ThemeMode::Light => system_theme.strip_suffix("-dark").unwrap_or(system_theme),
         _ => system_theme,
     };
     if settings.gtk_theme_name().as_deref() != Some(name) {
@@ -63,25 +67,19 @@ fn apply_gtk_theme(theme: Theme) {
     }
 }
 
-/// Gives the current theme to the web page. The result is "light" or "dark".
+/// Gives the theme setting to the web page. The result is "light", "dark" or "system".
 #[tauri::command]
-fn get_theme(state: tauri::State<WindowState>) -> Theme {
+fn get_theme(state: tauri::State<WindowState>) -> ThemeMode {
     *state.theme.lock().unwrap()
 }
 
-/// Changes light to dark or dark to light, tells the tray process, and gives the new theme.
+/// Makes `theme` the theme setting, tells the tray process, and gives the setting back.
 #[tauri::command]
-fn toggle_theme(app: AppHandle) -> Theme {
-    let current = *app.state::<WindowState>().theme.lock().unwrap();
-    let next = if current == Theme::Dark {
-        Theme::Light
-    } else {
-        Theme::Dark
-    };
-    apply_theme(&app, next);
+fn set_theme(app: AppHandle, theme: ThemeMode) -> ThemeMode {
+    apply_theme(&app, theme);
     let mut tray = std::io::stdout().lock();
-    let _ = writeln!(tray, "{}", Message::Theme(next)).and_then(|()| tray.flush());
-    next
+    let _ = writeln!(tray, "{}", Message::Theme(theme)).and_then(|()| tray.flush());
+    theme
 }
 
 /// Gives the last VPN view to the web page. It is null until the tray process sends the first one.
@@ -148,7 +146,7 @@ fn listen_to_tray(app: AppHandle) {
 }
 
 /// Runs the window process until the user closes the window.
-pub fn run(context: tauri::Context, theme: Theme) {
+pub fn run(context: tauri::Context, theme: ThemeMode) {
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = tauri::Builder::default()
         .manage(WindowState {
@@ -157,21 +155,29 @@ pub fn run(context: tauri::Context, theme: Theme) {
         })
         .invoke_handler(tauri::generate_handler![
             get_theme,
-            toggle_theme,
+            set_theme,
             get_vpn,
             send_vpn_command,
             report
         ])
         .setup(move |app| {
             let handle = app.handle();
-            handle.set_theme(Some(theme));
+            handle.set_theme(theme.theme());
             #[cfg(target_os = "linux")]
             apply_gtk_theme(theme);
-            WebviewWindowBuilder::new(handle, MAIN_WINDOW, WebviewUrl::default())
+            let window = WebviewWindowBuilder::new(handle, MAIN_WINDOW, WebviewUrl::default())
                 .title("Warren")
-                .inner_size(900.0, 640.0)
-                .build()?
-                .set_focus()?;
+                .inner_size(900.0, 640.0);
+            // macOS: the page fills the window up to its top edge, and the three window buttons
+            // lie over it. So the top of the window has the colour of the page in each theme. The
+            // title bar of the system kept its old colour after a theme change. The page keeps a
+            // strip of 28 free for the buttons (`TitleStrip.tsx`), so the window is 28 higher.
+            #[cfg(target_os = "macos")]
+            let window = window
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .inner_size(900.0, 668.0);
+            window.build()?.set_focus()?;
             listen_to_tray(handle.clone());
             Ok(())
         })

@@ -27,6 +27,6 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingHorizontal: 12,
     borderRadius: 8,
-    fontSize: 12.5,
+    fontSize: 13.5,
   },
 });

@@ -16,7 +16,7 @@ mod window;
 ///
 /// - no argument: the tray process, and it opens the window at once.
 /// - `--hidden`: the tray process only, as a launch at login does.
-/// - `--window <light|dark>`: the window process. Only the tray process starts this mode.
+/// - `--window <light|dark|system>`: the window process. Only the tray process starts this mode.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
@@ -24,7 +24,7 @@ pub fn run() {
     match arguments.as_slice() {
         [mode, theme] if mode == "--window" => window::run(
             context,
-            protocol::parse_theme(theme).unwrap_or(tauri::Theme::Light),
+            protocol::ThemeMode::parse(theme).unwrap_or(protocol::ThemeMode::System),
         ),
         _ => tray::run(context, !arguments.iter().any(|arg| arg == "--hidden")),
     }

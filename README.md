@@ -9,7 +9,8 @@ https://warren.naru.fyi (see "Releases and the download site").
 - **Tray menu** (native, no web view): Open Warren, Dark Mode (a check item), Quit.
 - **Main window**: the VPN profiles with their domains, and a button that toggles light and dark
   mode.
-- The theme is the same in the tray and the window. A change in one shows in the other.
+- The theme setting (light, dark or system) is the same in the tray and the window. A change in
+  one shows in the other.
 - The red close button ends the window process. The Dock icon goes away and the tray stays.
 - Quit stops the tray process and the window process.
 
@@ -32,9 +33,9 @@ window process (lives only while the window is open, about 92 MiB with its helpe
 | --------------------------------------------- | ---------------------------------------------------------------------------- |
 | `apps/desktop/src-tauri/src/lib.rs`           | Picks the mode from the arguments (`--hidden`, `--window <theme>`).          |
 | `apps/desktop/src-tauri/src/tray.rs`          | Tray process: menu, theme state, start and stop of the window process.       |
-| `apps/desktop/src-tauri/src/window.rs`        | Window process: the window, the `get_theme` and `toggle_theme` commands.     |
-| `apps/desktop/src-tauri/src/protocol.rs`      | The messages on the pipe: `theme <light or dark>`, `focus`, `close`, `eval`. |
-| `packages/core/src/theme-store.ts`            | MobX store that mirrors the theme of the core.                               |
+| `apps/desktop/src-tauri/src/window.rs`        | Window process: the window, the `get_theme` and `set_theme` commands.        |
+| `apps/desktop/src-tauri/src/protocol.rs`      | The messages on the pipe: `theme <setting>`, `focus`, `close`, `eval`.       |
+| `packages/core/src/theme-store.ts`            | MobX store that mirrors the theme setting of the core.                       |
 
 App state is in the MobX stores of `packages/core`. Components keep only local display state.
 
@@ -59,8 +60,10 @@ open.
 - **The tray menu is a native menu.** It needs no web view, so it costs almost nothing to open.
   A custom tray panel made with web technology would cost about as much as the main window.
 - **"Theme" means the theme of this app.** The app does not change the theme of the system.
-- **The first theme is the theme of the system.** After that the app keeps the user's choice in
-  `~/Library/Application Support/dev.warren.mvp/theme` (on Linux, `~/.config/dev.warren.mvp/theme`).
+- **The theme setting is light, dark or system.** With "system", the app has the theme of the
+  system and changes when the system changes. This is the setting at first launch. The app keeps
+  the user's choice in `~/Library/Application Support/dev.warren.mvp/theme` (on Linux,
+  `~/.config/dev.warren.mvp/theme`).
 - **The app opens the window at start.** `--hidden` starts the tray only (for launch at login).
 
 ## VPN
@@ -212,7 +215,7 @@ the app includes, and the source copies that `publish.sh` uploads.
 ### Automation channel
 
 When the environment variable `WARREN_AUTOMATION` is set, the tray process reads action
-names from standard input: `open-window`, `close-window`, `toggle-theme`, `quit`, and
+names from standard input: `open-window`, `close-window`, `theme:<light|dark|system>`, `quit`, and
 `eval <script>` (runs a script in the web page). The check and the benchmark use this. Without the
 variable, the app ignores standard input.
 

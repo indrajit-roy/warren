@@ -23,6 +23,7 @@ APP_BUNDLE = os.path.abspath(
         os.path.dirname(__file__), "../apps/desktop/src-tauri/target/release/bundle/macos/Warren.app"
     )
 )
+THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.warren.mvp/theme")
 MEBIBYTE = 1024 * 1024
 libc = ctypes.CDLL(None)
 
@@ -139,9 +140,12 @@ def one_run(settle_seconds, app_bundle, sample_rows):
             send("eval " + sample_rows_script(sample_rows), 10)
             states[f"2b window open, {sample_rows} sample rows"] = measure(app_pid)
 
-        send("toggle-theme", 2)
-        send("toggle-theme", 2)
+        # The app saves each theme change, so read the user's setting first and give it back.
+        theme_before = open(THEME_FILE).read().strip() if os.path.exists(THEME_FILE) else "system"
+        send("theme:dark", 2)
+        send("theme:light", 2)
         states["3 window open, after two theme toggles"] = measure(app_pid)
+        send(f"theme:{theme_before}", 1)
 
         send("close-window", 5)
         states["4 window closed, after 5 s"] = measure(app_pid)

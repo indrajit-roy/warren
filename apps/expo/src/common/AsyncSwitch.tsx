@@ -25,7 +25,7 @@ export type SwitchPhase = "idle" | "busy" | "failed";
  *   a moment.
  *
  * @example
- * <AsyncSwitch label="Staging VPN" value={isOn} phase="busy" onColor={colors.up} onChange={toggle} />
+ * <AsyncSwitch label="Staging VPN" value={isOn} phase="busy" onColor={colors.upTrack} onChange={toggle} />
  */
 export function AsyncSwitch({
   label,
@@ -95,7 +95,7 @@ export function AsyncSwitch({
       label={label}
       checked={value}
       isBusy={phase === "busy"}
-      trackColor={phase === "busy" ? colors.warn : shownValue ? onColor : colors.fillStrong}
+      trackColor={phase === "busy" ? colors.warnTrack : shownValue ? onColor : colors.fillStrong}
       position={position}
       shake={shake}
       testID={testID}
