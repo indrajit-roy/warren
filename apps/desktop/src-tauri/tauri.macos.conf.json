@@ -2,6 +2,7 @@
   "bundle": {
     "resources": {
       "../../../vendor/openvpn/openvpn": "vpn/openvpn",
+      "../../../vendor/openvpn/LICENSES.txt": "vpn/OPENVPN-LICENSES.txt",
       "../../../scripts/install_vpn_helper.sh": "vpn/install_vpn_helper.sh"
     }
   }

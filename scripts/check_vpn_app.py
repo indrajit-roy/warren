@@ -35,22 +35,30 @@ else:
     )
     HELPER_PATTERN = "PrivilegedHelperTools/dev.warren.vpnd"
     OPENVPN_PATTERN = "Warren/bin/openvpn"
+# The Expo page marks the parts that the checks use with `testID`, which React Native Web gives
+# as `data-testid`. A profile card is `vpn-profile:NAME`.
 REPORT_SCRIPT = (
     "window.__TAURI_INTERNALS__.invoke('report', {text: JSON.stringify("
-    "Object.fromEntries([...document.querySelectorAll('article.vpn-profile')].map(card => "
-    "[card.dataset.profile, {"
-    "status: card.querySelector('.vpn-status').textContent,"
-    "button: card.querySelector('button.vpn-connect').textContent,"
-    "domains: [...card.querySelectorAll('li.vpn-domain')].map(row => ({"
-    "name: row.querySelector('.vpn-domain-name').textContent,"
-    "company: !!row.querySelector('.vpn-tag'),"
-    "checked: row.querySelector('input[type=checkbox]')?.checked ?? null}))}])))})"
+    "Object.fromEntries([...document.querySelectorAll('[data-testid^=\"vpn-profile:\"]')].map(card => "
+    "[card.dataset.testid.slice('vpn-profile:'.length), {"
+    "status: card.querySelector('[data-testid=vpn-status]').textContent,"
+    "switchOn: card.querySelector('[data-testid=vpn-connect]').getAttribute('aria-checked') === 'true',"
+    "domains: [...card.querySelectorAll('[data-testid=vpn-domain]')].map(row => ({"
+    "name: row.querySelector('[data-testid=vpn-domain-name]').textContent,"
+    "company: !!row.querySelector('[data-testid=vpn-tag]'),"
+    "checked: row.querySelector('[data-testid=vpn-domain-check]')?.getAttribute('aria-checked') === 'true'"
+    "}))}])))})"
 )
 
 
 def card(profile):
     """Gives the script text that finds the card of a profile in the page."""
-    return f"document.querySelector('article.vpn-profile[data-profile=\"{profile}\"]')"
+    return f"document.querySelector('[data-testid=\"vpn-profile:{profile}\"]')"
+
+
+def part(profile, test_id):
+    """Gives the script text that finds a marked part inside the card of a profile."""
+    return f"{card(profile)}.querySelector('[data-testid={test_id}]')"
 
 
 def resolves(host):
@@ -126,8 +134,8 @@ def main():
             with open(os.path.expanduser(path)) as file:
                 send("vpn " + json.dumps({"cmd": "import", "name": name, "config": file.read()}))
         # The domain list of a profile shows only after the row is open and "Edit" is clicked.
-        send(f"eval {card(first)}.querySelector('.vpn-row').click()")
-        send(f"eval {card(first)}.querySelector('button.vpn-edit').click()")
+        send(f"eval {part(first, 'vpn-row')}.click()")
+        send(f"eval {part(first, 'vpn-edit')}.click()")
         cards = page()
         assert set(cards) >= {first, second}, cards
         assert cards[first]["status"] == "Off" and cards[first]["domains"] == [
@@ -135,7 +143,7 @@ def main():
         ], cards[first]
         print("import: the page shows both profiles with the company domain list")
 
-        send(f"eval {card(first)}.querySelector('button.vpn-connect').click()")
+        send(f"eval {part(first, 'vpn-connect')}.click()")
         wait_until(status_is(first, "Connected"), f"{first} did not connect from the page")
         wait_until(lambda: resolves(first_host), f"{first_host} did not resolve")
         print(f"window: Connect on {first} works, {first_host} resolves")
@@ -147,18 +155,18 @@ def main():
         print(f"tray menu: toggle on {second} works, both profiles are up, the page shows it")
 
         send(
-            f"eval (() => {{ const input = {card(first)}.querySelector('input.vpn-domain-input');"
+            f"eval (() => {{ const input = {part(first, 'vpn-domain-input')};"
             "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Added-By-Test.example.org');"
             "input.dispatchEvent(new Event('input', {bubbles: true})); })()"
         )
-        send(f"eval {card(first)}.querySelector('button.vpn-add-domain-button').click()")
+        send(f"eval {part(first, 'vpn-add-domain')}.click()")
         wait_until(lambda: "added-by-test.example.org" in dns_table(), "the added domain is not in the DNS table")
         assert {"name": "added-by-test.example.org", "company": False, "checked": True} in page()[first]["domains"]
         print("window: a domain added in the page is in the system DNS table at once")
 
-        send(f"eval {card(first)}.querySelector('li.vpn-domain input[type=checkbox]').click()")
+        send(f"eval {part(first, 'vpn-domain-check')}.click()")
         wait_until(lambda: not resolves(first_host), "a company domain that is turned off still resolves")
-        send(f"eval {card(first)}.querySelector('button.vpn-reset').click()")
+        send(f"eval {part(first, 'vpn-reset')}.click()")
         wait_until(lambda: resolves(first_host), "reset did not bring the company domain back")
         assert "added-by-test.example.org" not in dns_table()
         assert not os.path.exists(OVERRIDES_FILE) or json.load(open(OVERRIDES_FILE)) == {}

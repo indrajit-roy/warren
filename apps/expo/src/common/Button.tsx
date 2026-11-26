@@ -23,12 +23,15 @@ export function Button({
   look = "fill",
   disabled = false,
   onPress,
+  testID,
 }: {
   label: string;
   icon?: (color: string) => ReactNode;
   look?: "fill" | "accent" | "danger" | "text" | "textAccent" | "textDanger";
   disabled?: boolean;
   onPress: () => void;
+  /** A stable name for the end-to-end checks. React Native Web gives it as `data-testid`. */
+  testID?: string;
 }) {
   const colors = useColors();
   const { grip, pointerProps } = useGrip();
@@ -57,6 +60,7 @@ export function Button({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={icon ? label : undefined}
+      testID={testID}
       disabled={disabled}
       onPress={onPress}
       {...pointerProps}

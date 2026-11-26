@@ -4,15 +4,16 @@
   "version": "0.1.0",
   "identifier": "dev.warren.mvp",
   "build": {
-    "frontendDist": "../../web/dist",
-    "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "pnpm --filter @warren/web run dev",
-    "beforeBuildCommand": "pnpm --filter @warren/web run build"
+    "frontendDist": "../../expo/dist",
+    "devUrl": "http://localhost:8081",
+    "beforeDevCommand": "BROWSER=none pnpm --filter @warren/expo exec expo start --web --port 8081",
+    "beforeBuildCommand": "pnpm --filter @warren/expo exec expo export --platform web"
   },
   "app": {
     "windows": [],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://api.github.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:",
+      "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
   "bundle": {

@@ -61,6 +61,7 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
 
   return (
     <Animated.View
+      testID={`vpn-profile:${id}`}
       onPointerEnter={() => setIsHovered(true)}
       onPointerLeave={() => setIsHovered(false)}
       style={[
@@ -74,6 +75,7 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
         accessibilityLabel={`Details of ${id}`}
         aria-expanded={isOpen}
         onPress={() => setIsOpen(!isOpen)}
+        testID="vpn-row"
         style={styles.row}
       >
         <View style={shared.grow}>
@@ -88,7 +90,9 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
         </View>
         <View style={[shared.line, styles.statusCell]}>
           <View style={[styles.dot, { backgroundColor: color }]} />
-          <Text style={[shared.body, { color }]}>{statusLabels[status.kind]}</Text>
+          <Text testID="vpn-status" style={[shared.body, { color }]}>
+            {statusLabels[status.kind]}
+          </Text>
         </View>
         {isWide && (
           <Text numberOfLines={1} style={[shared.body, styles.dnsCell, { color: colors.ink2 }]}>
@@ -102,6 +106,7 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
           value={isActive}
           phase={switchPhases[status.kind]}
           onColor={colors.up}
+          testID="vpn-connect"
           onChange={() => void (isActive ? vpnStore.disconnect(id) : vpnStore.connect(id))}
         />
         <Chevron isOpen={isOpen} color={colors.ink3} />
@@ -127,7 +132,12 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
                       "None. No name uses this VPN."}
                     {offCount > 0 && <Text style={{ color: colors.ink3 }}> · {offCount} off</Text>}
                   </Text>
-                  <Button label="Edit" look="textAccent" onPress={() => setIsEditing(true)} />
+                  <Button
+                    label="Edit"
+                    look="textAccent"
+                    testID="vpn-edit"
+                    onPress={() => setIsEditing(true)}
+                  />
                 </View>
               )}
             </View>

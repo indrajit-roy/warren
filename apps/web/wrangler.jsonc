@@ -1,0 +1,37 @@
+// The site https://warren.naru.fyi: the download page (dist/, built by Vite) and the Worker
+// (worker/index.ts) that sends the install script to curl and the packages from R2.
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "warren-site",
+	"main": "worker/index.ts",
+	"compatibility_date": "2026-11-01",
+	"routes": [
+		{
+			"pattern": "warren.naru.fyi",
+			"custom_domain": true
+		}
+	],
+	"assets": {
+		"directory": "./dist",
+		"binding": "ASSETS",
+		// Only these paths start the Worker. All other files come straight from dist/.
+		"run_worker_first": [
+			"/",
+			"/install.sh",
+			"/latest.json",
+			"/download/*",
+			"/releases/*",
+			"/sources/*"
+		]
+	},
+	"r2_buckets": [
+		{
+			"binding": "RELEASES",
+			"bucket_name": "warren-releases"
+		},
+		{
+			"bucket_name": "warren-releases",
+			"binding": "warren_releases"
+		}
+	]
+}

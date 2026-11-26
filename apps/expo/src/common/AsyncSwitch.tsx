@@ -33,12 +33,15 @@ export function AsyncSwitch({
   phase,
   onColor,
   onChange,
+  testID,
 }: {
   label: string;
   value: boolean;
   phase: SwitchPhase;
   onColor: string;
   onChange: (value: boolean) => void;
+  /** A stable name for the end-to-end checks. React Native Web gives it as `data-testid`. */
+  testID?: string;
 }) {
   const colors = useColors();
   const [shownValue, markPressed] = useShownValue(value);
@@ -95,6 +98,7 @@ export function AsyncSwitch({
       trackColor={phase === "busy" ? colors.warn : shownValue ? onColor : colors.fillStrong}
       position={position}
       shake={shake}
+      testID={testID}
       onPress={() => {
         markPressed();
         onChange(!value);

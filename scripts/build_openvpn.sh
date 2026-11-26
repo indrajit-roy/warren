@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds our own OpenVPN program for the VPN helper, with no need for Tunnelblick.
 # It links OpenSSL, LZ4 and LZO into the program, so the result needs only system libraries.
-# Needs Homebrew packages: openssl@3 lz4 lzo. Result: vendor/openvpn/openvpn
+# Needs Homebrew packages: openssl@3 lz4 lzo. Result: vendor/openvpn/openvpn, and its license
+# files from scripts/openvpn_notices.sh.
 set -eu
 VERSION=2.7.9
 # shortcut: this hash is from the first download and was not checked against the signed release file; check it before other employees get the app
@@ -33,3 +34,5 @@ rm -rf "$WORK"
 # The program must not need a Homebrew library at run time.
 ! otool -L "$OUT/openvpn" | grep -q "$BREW" || { echo "the program still needs a Homebrew library"; exit 1; }
 echo "built: $OUT/openvpn"
+# The license texts and the sources that must go with the program when it is shared.
+bash "$HERE/openvpn_notices.sh"

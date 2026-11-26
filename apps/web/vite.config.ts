@@ -1,8 +1,7 @@
-import { vanillaExtractPlugin } from "@vanilla-extract/vite-plugin";
-import react from "@vitejs/plugin-react";
-import { defineConfig, lazyPlugins } from "vite-plus";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+import { defineConfig } from "vite-plus";
 
-// The format and lint rules for the whole repository are in the vite.config.ts of the root.
+// Builds the download page into dist/. The Worker in worker/ serves dist/ and the releases.
 export default defineConfig({
-  plugins: lazyPlugins(() => [react(), vanillaExtractPlugin()]),
+  plugins: [svelte()],
 });

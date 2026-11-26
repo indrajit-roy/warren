@@ -26,6 +26,7 @@ export function SwitchBody({
   shake,
   onPress,
   children,
+  testID,
 }: {
   label: string;
   checked: boolean;
@@ -37,6 +38,8 @@ export function SwitchBody({
   onPress: () => void;
   /** A layer between the track and the knob, for example the red of a failed change. */
   children?: ReactNode;
+  /** A stable name for the end-to-end checks. React Native Web gives it as `data-testid`. */
+  testID?: string;
 }) {
   const { grip, pointerProps } = useGrip();
 
@@ -54,6 +57,7 @@ export function SwitchBody({
       accessibilityLabel={label}
       aria-checked={checked}
       aria-busy={isBusy}
+      testID={testID}
       hitSlop={6}
       {...pointerProps}
       onPress={onPress}

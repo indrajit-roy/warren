@@ -23,11 +23,14 @@ export function Checkbox({
   value,
   onChange,
   children,
+  testID,
 }: {
   label: string;
   value: boolean;
   onChange: (value: boolean) => void;
   children: ReactNode;
+  /** A stable name for the end-to-end checks. React Native Web gives it as `data-testid`. */
+  testID?: string;
 }) {
   const colors = useColors();
   const [shownValue, markPressed] = useShownValue(value);
@@ -46,6 +49,7 @@ export function Checkbox({
       accessibilityRole="checkbox"
       accessibilityLabel={label}
       aria-checked={value}
+      testID={testID}
       style={[shared.line, shared.grow, styles.target]}
       {...pointerProps}
       onPress={() => {

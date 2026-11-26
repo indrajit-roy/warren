@@ -1,13 +1,14 @@
 # Warren MVP
 
-A tray app made with Tauri 2, React, MobX and TanStack Query. It shows how to keep memory low
-when only the tray is active.
+A tray app made with Tauri 2, Expo (React Native Web) and MobX. It connects company VPN profiles,
+and it keeps memory low when only the tray is active. Teammates install it from
+https://warren.naru.fyi (see "Releases and the download site").
 
 ## What it does
 
 - **Tray menu** (native, no web view): Open Warren, Dark Mode (a check item), Quit.
-- **Main window**: a button that toggles light and dark mode, and a list of data from a public
-  server (the latest Tauri releases from the GitHub API).
+- **Main window**: the VPN profiles with their domains, and a button that toggles light and dark
+  mode.
 - The theme is the same in the tray and the window. A change in one shows in the other.
 - The red close button ends the window process. The Dock icon goes away and the tray stays.
 - Quit stops the tray process and the window process.
@@ -34,10 +35,8 @@ window process (lives only while the window is open, about 92 MiB with its helpe
 | `apps/desktop/src-tauri/src/window.rs`        | Window process: the window, the `get_theme` and `toggle_theme` commands.     |
 | `apps/desktop/src-tauri/src/protocol.rs`      | The messages on the pipe: `theme <light or dark>`, `focus`, `close`, `eval`. |
 | `packages/core/src/theme-store.ts`            | MobX store that mirrors the theme of the core.                               |
-| `apps/web/src/releases.ts`, `ReleaseList.tsx` | Server data with TanStack Query and zod.                                     |
 
-Components have no `useState` and no `useEffect`. State is in the MobX store, and server data is
-in TanStack Query.
+App state is in the MobX stores of `packages/core`. Components keep only local display state.
 
 ### Why two processes
 
@@ -77,7 +76,7 @@ window  --pipe-->  tray process  --socket-->  root helper  -->  openvpn (one for
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `vpn-helper/`                                                   | Root helper `warren-vpnd`. It runs `openvpn`, and it owns the DNS rule and the routes of each tunnel. launchd (or systemd on Linux) starts it on demand, and it exits when no tunnel is up and no client is connected. |
 | `apps/desktop/src-tauri/src/vpn.rs`                             | Tray process side: the company domain list (`apps/desktop/src-tauri/mock/vpn-domains.json`), the user's changes, and the link to the helper.                                                            |
-| `packages/core/src/vpn-store.ts`, `apps/web/src/VpnSection.tsx` | The VPN section of the window.                                                                                                                                                                          |
+| `packages/core/src/vpn-store.ts`, `apps/expo/src/features/vpn/VpnSection.tsx` | The VPN section of the window.                                                                                                                                                                          |
 
 - **Tray menu**: one check item for each profile. Many profiles can be on together.
 - **Window**: connect and disconnect, add a profile (from a Pritunl link or an `.ovpn` file), remove a
@@ -107,6 +106,9 @@ Measured on one Mac, with two tunnels up and the window closed: tray process 14.
 1.7 MiB, each `openvpn` 3.1 MiB (physical footprint). With the VPN off, the helper does not run.
 
 ## Memory benchmark
+
+These values were measured with the first window page (React with Vite), which was removed when
+the Expo page became the only window page. Run the benchmark again for current values.
 
 `vp run app:bench` (5 runs, release build, started with `open` as the Finder does). The value is
 the physical footprint, which is the "Memory" value in Activity Monitor. It is the sum of the tray
@@ -141,6 +143,9 @@ Limits of these numbers:
 | `vp run app:dev`                         | Runs the app in development mode.                                              |
 | `vp run app:build`                       | Builds `apps/desktop/src-tauri/target/release/bundle/macos/Warren.app`. |
 | `vp run app:install`                     | Builds the app, installs it on this machine and starts it (macOS and Linux).  |
+| `vp run app:package`                     | Builds the app and puts the zip (macOS) or `.deb` (Linux) in `dist/`. |
+| `vp run app:publish`                     | Publishes `dist/` on https://warren.naru.fyi. |
+| `vp run web:dev`                         | Runs the download page. |
 | `vp run app:check`                       | End-to-end check of the built app. It needs no screen.                         |
 | `vp run app:bench`                       | Memory benchmark of the built app.                                             |
 | `cargo test` in `apps/desktop/src-tauri` | Test of the pipe messages.                                                     |
@@ -150,27 +155,59 @@ Limits of these numbers:
 | Folder           | What it holds                                                                |
 | ---------------- | ---------------------------------------------------------------------------- |
 | `apps/desktop/`  | The Tauri shell: the tray process, the window process and the bundle config. |
-| `apps/web/`      | The Vite page: plain React with vanilla-extract styles.                      |
+| `apps/web/`      | The download site https://warren.naru.fyi: a Svelte page and a Cloudflare Worker. |
 | `apps/expo/`     | The Expo app: React Native parts. It can also build for iOS and Android.     |
-| `packages/core/` | Shared by both pages: the stores, the data checks and the colour tokens.     |
+| `packages/core/` | Shared code of the window page: the stores, the data checks and the colour tokens. |
 | `vpn-helper/`    | The root helper.                                                             |
 
-### Two pages for the window
+### The window page
 
-The window can load the Vite page or the Expo page. The Rust code, the tray and the VPN helper are
-the same. Both pages stay for now, so that their memory use can be compared (`--app` and `--rows`
-of `scripts/bench_memory.py`).
+The window loads the Expo page (`apps/expo`, React Native Web). `vp run app:dev` runs it with the
+Expo dev server, and `vp run app:build` builds it into the app. `vp run typecheck` checks the Expo
+page and the download site.
 
-| Command                 | What it does                                         |
-| ----------------------- | ---------------------------------------------------- |
-| `vp run app:dev`        | Runs the app in development mode with the Vite page. |
-| `vp run app:dev:expo`   | Runs the app in development mode with the Expo page. |
-| `vp run app:build`      | Builds the app with the Vite page.                   |
-| `vp run app:build:expo` | Builds the app with the Expo page.                   |
-| `vp run typecheck`      | Type check of both pages.                            |
+### Releases and the download site
 
-`apps/desktop/src-tauri/tauri.expo.conf.json` holds the difference. The check scripts test the Vite
-page only.
+Teammates install Warren from https://warren.naru.fyi with one line:
+
+```
+curl -fsSL https://warren.naru.fyi | sh
+```
+
+The site is `apps/web`: a Svelte page, and a Cloudflare Worker that serves the page and the
+packages. The packages are in the R2 bucket `warren-releases`.
+
+| Path                            | What it gives                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------------ |
+| `/`                             | The page. When `curl` or `wget` asks, the install script (`apps/web/public/install.sh`). |
+| `/latest.json`                  | The newest package for each system, with size and SHA-256, and the notices.     |
+| `/download/mac`, `/download/linux` | Goes to the newest package. Add `.sha256` for its checksum.                  |
+| `/releases/<version>/...`       | The packages. A published version never changes.                               |
+| `/sources/...`                  | The OpenVPN and LZO sources and the license texts (GPLv2 asks for them).        |
+
+The install script works on macOS and Linux. On macOS it downloads with `curl`, which does not add
+the "downloaded from the internet" mark, so the unsigned app opens with no extra step. On Linux it
+installs the `.deb` with apt. To update, run the same line again.
+
+To make a release:
+
+1. Raise `version` in `apps/desktop/src-tauri/tauri.conf.json`.
+2. On the Mac: `vp run app:package` makes `dist/Warren-<version>-mac-arm64.zip`.
+3. On Linux: `vp run app:package` makes `dist/Warren-<version>-linux-amd64.deb`. Copy it into
+   `dist/` on the Mac.
+4. `vp run app:publish` uploads both, writes `latest.json`, deploys the site and prints the Slack
+   message. It needs a Cloudflare login (`pnpm --filter @warren/web exec wrangler login`) or
+   `CLOUDFLARE_API_TOKEN`.
+
+`vp run web:dev` runs the page alone. `pnpm --filter @warren/web run preview` runs the page and the
+Worker with a local copy of the bucket.
+
+Release builds (`scripts/build.sh`) replace the home folder in Rust's source paths with `~`, so the
+app does not show who built it. `scripts/package.sh` stops when a path is left.
+
+The macOS app includes our OpenVPN build, with OpenSSL, LZO and LZ4 linked into it.
+`scripts/openvpn_notices.sh` (run by `build_openvpn.sh`) makes `vendor/openvpn/LICENSES.txt`, which
+the app includes, and the source copies that `publish.sh` uploads.
 
 ### Automation channel
 
@@ -210,8 +247,7 @@ Notes:
   Linux fell back to Nimbus Sans, and labels sat too high in their buttons. The Expo text styles
   use `uiFont` (`apps/expo/src/common/styles.ts`), which starts with `system-ui`: San Francisco on
   macOS, the GNOME font on Linux. The theme icon is drawn (`ThemeIcon.tsx`), because the "◐"
-  character came from a fallback font on Linux and was cut in half. The Vite page ships its own
-  font (Geist) and did not have this problem.
+  character came from a fallback font on Linux and was cut in half.
 - **Tray icon on GNOME.** GNOME shows tray icons only with the AppIndicator extension. Ubuntu has it
   on by default. On other GNOME systems, install "AppIndicator and KStatusNotifierItem Support".
 
@@ -221,10 +257,10 @@ Build, install and check (Linux):
 sudo apt install libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev \
   libayatana-appindicator3-dev librsvg2-dev openvpn
 vp install
-vp run app:build:expo                   # the .deb is in apps/desktop/src-tauri/target/release/bundle/deb/
-vp run app:package                      # copies the .deb to dist/ and prints a Slack message
+vp run app:build                        # the .deb is in apps/desktop/src-tauri/target/release/bundle/deb/
+vp run app:package                      # copies the .deb to dist/ for vp run app:publish
 sudo bash scripts/install_vpn_helper_linux.sh    # only for checks without the package
-python3 scripts/check_app.py            # needs the web window build: vp run app:build
+python3 scripts/check_app.py            # needs the build: vp run app:build
 python3 scripts/check_vpn_app.py --profile NAME FILE.ovpn DOMAIN TEST_HOST --profile ...
 sudo python3 scripts/check_vpn_helper.py --profile NAME FILE.ovpn DOMAIN TEST_HOST [--profile ...]
 sudo bash scripts/uninstall_vpn_helper_linux.sh  # removes the helper, its tunnels and saved profiles

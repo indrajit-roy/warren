@@ -20,7 +20,11 @@ const App = observer(function App() {
   const connectedCount = profiles.filter((profile) => profile.status.kind === "connected").length;
 
   return (
-    <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={styles.page}>
+    <ScrollView
+      testID="app-page"
+      style={{ backgroundColor: colors.bg }}
+      contentContainerStyle={styles.page}
+    >
       <View style={[shared.line, styles.bar]}>
         <Text accessibilityRole="header" style={[shared.name, { color: colors.ink }]}>
           Warren
@@ -35,6 +39,7 @@ const App = observer(function App() {
           label={themeStore.theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
           icon={(color) => <ThemeIcon color={color} />}
           look="text"
+          testID="theme-toggle"
           disabled={themeStore.theme === undefined}
           onPress={() => void themeStore.toggle()}
         />

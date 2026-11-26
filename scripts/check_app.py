@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Checks the whole app from end to end with no screen (macOS only).
+"""Checks the whole app from end to end with no screen (macOS and Linux).
 
 It starts the release app in automation mode, reads and clicks the web page through the
-`eval` channel, and checks the data list, the theme in both directions, the window process
+`eval` channel, and checks that the page loads, the theme in both directions, the window process
 life, and Quit.
 
 Example: python3 scripts/check_app.py
@@ -24,17 +24,19 @@ else:
         HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/Warren.app/Contents/MacOS/warren"
     )
     THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.warren.mvp/theme")
+# The Expo page marks the parts that the checks use with `testID`, which React Native Web gives
+# as `data-testid`.
+THEME_BUTTON = "document.querySelector('[data-testid=theme-toggle]')"
 REPORT_SCRIPT = (
     "window.__TAURI_INTERNALS__.invoke('report', {text: JSON.stringify({"
-    "button: document.querySelector('.theme-toggle')?.textContent ?? null,"
-    "pressed: document.querySelector('.theme-toggle')?.getAttribute('aria-pressed') ?? null,"
-    "releases: document.querySelectorAll('.release-list li').length,"
-    "firstRelease: document.querySelector('.release-list li')?.textContent ?? null,"
-    "alert: document.querySelector('.releases [role=alert], .app > [role=alert]')?.textContent ?? null,"
+    f"button: {THEME_BUTTON}?.getAttribute('aria-label') ?? null,"
+    # The button is off until the page has the theme from the tray process.
+    f"loaded: !!{THEME_BUTTON} && {THEME_BUTTON}.getAttribute('aria-disabled') !== 'true',"
+    "header: document.querySelector('[role=heading]')?.textContent ?? null,"
     "pageIsDark: matchMedia('(prefers-color-scheme: dark)').matches,"
-    "background: getComputedStyle(document.body).backgroundColor})})"
+    "background: getComputedStyle(document.querySelector('[data-testid=app-page]')).backgroundColor})})"
 )
-CLICK_TOGGLE_SCRIPT = "document.querySelector('.theme-toggle').click()"
+CLICK_TOGGLE_SCRIPT = f"{THEME_BUTTON}.click()"
 
 
 def window_process_ids(tray_pid):
@@ -82,8 +84,7 @@ def main():
         time.sleep(8)
         state = page()
         print("page at start:", state)
-        assert state["releases"] == 8, "the list must show 8 releases from the server"
-        assert state["alert"] is None, state["alert"]
+        assert state["loaded"] and state["header"] == "Warren", "the page must load"
         assert state["pageIsDark"] and state["button"] == "Switch to light mode"
         dark_background = state["background"]
 
@@ -108,10 +109,10 @@ def main():
 
         send("open-window", 6)
         assert len(window_process_ids(tray.pid)) == 1
-        assert page()["releases"] == 8
+        assert page()["loaded"]
         send("open-window", 1)
         assert len(window_process_ids(tray.pid)) == 1, "a second open must reuse the window"
-        print("window opened again: one window process, data loaded")
+        print("window opened again: one window process, page loaded")
 
         window_pids = window_process_ids(tray.pid)
         send("quit", 3)

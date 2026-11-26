@@ -5,29 +5,20 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "build": "tsc -b && vp build",
-    "preview": "vp preview"
-  },
-  "dependencies": {
-    "@warren/core": "workspace:*",
-    "@fontsource-variable/geist": "^5.3.0",
-    "@tanstack/react-query": "^5.107.1",
-    "@tauri-apps/api": "catalog:",
-    "@vanilla-extract/css": "^1.21.3",
-    "mobx": "catalog:",
-    "mobx-react-lite": "catalog:",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "zod": "catalog:"
+    "build": "vp build",
+    "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p worker/tsconfig.json",
+    "preview": "pnpm run build && wrangler dev",
+    "deploy": "pnpm run build && wrangler deploy"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@vanilla-extract/vite-plugin": "^5.2.6",
-    "@vitejs/plugin-react": "^6.1.2",
-    "typescript": "~7.0.2",
+    "@cloudflare/workers-types": "^5.20261125.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "svelte": "^5.59.1",
+    "svelte-check": "^4.7.8",
+    "typescript": "~6.0.3",
     "vite": "catalog:",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "wrangler": "^4.168.0",
+    "zod": "catalog:"
   }
 }

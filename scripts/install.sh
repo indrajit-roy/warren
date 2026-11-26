@@ -13,11 +13,8 @@ if [ "${1:-}" != "--no-build" ]; then
   # pnpm ends with an error when a package has a build script that nobody approved (esbuild),
   # also when all packages are installed. A real failure shows in the build below.
   [ -d node_modules ] || pnpm install || true
-  if [ "$(uname)" = "Darwin" ] && [ ! -f vendor/openvpn/openvpn ]; then
-    bash scripts/build_openvpn.sh
-  fi
   # The installed app uses the Expo window, as the package for teammates does.
-  pnpm run app:build:expo
+  pnpm run app:build
 fi
 
 # pkill gives an error when the app does not run. That is not a failure here.

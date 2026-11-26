@@ -28,3 +28,6 @@ apps/desktop/src-tauri/target
 apps/desktop/src-tauri/gen
 vendor/
 vpn-helper/target
+
+# Cloudflare wrangler: local state and build output of apps/web
+.wrangler
