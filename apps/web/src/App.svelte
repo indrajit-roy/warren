@@ -84,10 +84,14 @@
       <section class="hero">
         <h1>The VPN client that stays out of your way.</h1>
         <dl class="proofs">
-          <dt><b>Under 30&nbsp;MB</b> in the background.</dt>
-          <dd>You will forget it is running.</dd>
-          <dt><b>Only your domains</b> in the tunnel.</dt>
-          <dd>Tailscale and other VPNs keep working.</dd>
+          <div>
+            <dt><b>Under 30&nbsp;MB</b> in the background.</dt>
+            <dd>You will forget it is running.</dd>
+          </div>
+          <div>
+            <dt><b>Only your domains</b> in the tunnel.</dt>
+            <dd>Tailscale and other VPNs still work.</dd>
+          </div>
         </dl>
       </section>
 
@@ -340,28 +344,49 @@
     letter-spacing: -0.025em;
     text-wrap: balance;
   }
-  /* The two reasons to install: a fact with its key words in blue, then what it means. */
+  /* The two reasons to install, each on a tile of clear glass. A tile has two tones only: the key
+     words in blue, and grey for the rest. The tiles are side by side, and the text sizes are set
+     so that each line of a tile stays one line in the 540 px column. */
   .proofs {
-    margin: 32px 0 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin: 36px 0 0;
+  }
+  .proofs div {
+    padding: 15px 14px 16px;
+    border-radius: 18px;
+    /* Liquid glass: the page shows through the middle of the tile. */
+    background: linear-gradient(
+      135deg,
+      rgb(255 255 255 / 0.7),
+      rgb(255 255 255 / 0.2) 48%,
+      rgb(255 255 255 / 0.45)
+    );
+    /* A bright rim, strongest at the top left, and a soft light in the mark colour inside the
+       lower edge. No outline and no drop shadow. */
+    box-shadow:
+      inset 1.5px 1.5px 1px -0.5px #fff,
+      inset -1px -1px 1px -0.5px rgb(255 255 255 / 0.7),
+      inset 0 0 0 1px rgb(255 255 255 / 0.4),
+      inset 0 -10px 16px -12px var(--sky);
   }
   .proofs dt {
-    color: var(--night);
-    font-size: 20px;
-    font-weight: 600;
-    line-height: 1.35;
+    color: var(--ink-2);
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 1.4;
     letter-spacing: -0.01em;
   }
   .proofs b {
     color: var(--fact);
-    /* A little heavier than the dark words next to it: a lighter colour looks thinner. */
-    font-weight: 680;
+    font-weight: 600;
   }
   .proofs dd {
-    margin: 0 0 16px;
+    margin: 2px 0 0;
     color: var(--ink-2);
-  }
-  .proofs dd:last-child {
-    margin-bottom: 0;
+    font-size: 14px;
+    text-wrap: pretty;
   }
   section + section,
   footer {
@@ -554,6 +579,9 @@
     /* Keeps the heading below the mark. */
     h1 {
       margin-top: 80px;
+    }
+    .proofs {
+      grid-template-columns: 1fr;
     }
     .column {
       padding-top: 28px;
