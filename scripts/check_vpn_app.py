@@ -22,19 +22,19 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 IS_LINUX = sys.platform.startswith("linux")
 if IS_LINUX:
-    APP_BINARY = os.path.join(HERE, "../apps/desktop/src-tauri/target/release/tinytunl")
-    OVERRIDES_FILE = os.path.expanduser("~/.config/dev.tinytunl.mvp/vpn-overrides.json")
-    HELPER_PATTERN = "libexec/tinytunl-vpnd"
-    OPENVPN_PATTERN = "openvpn --config /var/lib/tinytunl/profiles/"
+    APP_BINARY = os.path.join(HERE, "../apps/desktop/src-tauri/target/release/warren")
+    OVERRIDES_FILE = os.path.expanduser("~/.config/dev.warren.mvp/vpn-overrides.json")
+    HELPER_PATTERN = "libexec/warren-vpnd"
+    OPENVPN_PATTERN = "openvpn --config /var/lib/warren/profiles/"
 else:
     APP_BINARY = os.path.join(
-        HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/TinyTunl.app/Contents/MacOS/tinytunl"
+        HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/Warren.app/Contents/MacOS/warren"
     )
     OVERRIDES_FILE = os.path.expanduser(
-        "~/Library/Application Support/dev.tinytunl.mvp/vpn-overrides.json"
+        "~/Library/Application Support/dev.warren.mvp/vpn-overrides.json"
     )
-    HELPER_PATTERN = "PrivilegedHelperTools/dev.tinytunl.vpnd"
-    OPENVPN_PATTERN = "TinyTunl/bin/openvpn"
+    HELPER_PATTERN = "PrivilegedHelperTools/dev.warren.vpnd"
+    OPENVPN_PATTERN = "Warren/bin/openvpn"
 REPORT_SCRIPT = (
     "window.__TAURI_INTERNALS__.invoke('report', {text: JSON.stringify("
     "Object.fromEntries([...document.querySelectorAll('article.vpn-profile')].map(card => "
@@ -100,7 +100,7 @@ def main():
 
     tray = subprocess.Popen(
         [APP_BINARY], stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        env={**os.environ, "TINYTUNL_AUTOMATION": "1"},
+        env={**os.environ, "WARREN_AUTOMATION": "1"},
     )
 
     def send(line, wait_seconds=1.5):

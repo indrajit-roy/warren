@@ -1,7 +1,7 @@
 import { observer } from "mobx-react-lite";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { themeStore } from "@tinytunl/core/theme-store";
-import { vpnStore } from "@tinytunl/core/vpn-store";
+import { themeStore } from "@warren/core/theme-store";
+import { vpnStore } from "@warren/core/vpn-store";
 import { Button } from "./src/common/Button";
 import { ErrorNote } from "./src/common/ErrorNote";
 import { ThemeIcon } from "./src/common/ThemeIcon";
@@ -23,7 +23,7 @@ const App = observer(function App() {
     <ScrollView style={{ backgroundColor: colors.bg }} contentContainerStyle={styles.page}>
       <View style={[shared.line, styles.bar]}>
         <Text accessibilityRole="header" style={[shared.name, { color: colors.ink }]}>
-          TinyTunl
+          Warren
         </Text>
         <View style={shared.grow} />
         {profiles.length > 0 && (

@@ -1,12 +1,12 @@
 [package]
-name = "tinytunl"
+name = "warren"
 version = "0.1.0"
-description = "TinyTunl MVP: a tray app with an on-demand main window"
+description = "Warren MVP: a tray app with an on-demand main window"
 edition = "2024"
 rust-version = "1.90"
 
 [lib]
-name = "tinytunl_lib"
+name = "warren_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

@@ -1,8 +1,8 @@
-# Plan: VPN in TinyTunl
+# Plan: VPN in Warren
 
 ## Goals
 
-1. Replace Tunnelblick (and the Pritunl app) with a light client inside TinyTunl. It must run the
+1. Replace Tunnelblick (and the Pritunl app) with a light client inside Warren. It must run the
    same OpenVPN profiles with the same stability.
 2. Company VPNs (Staging, and Util which is prod) work together with Tailscale. Company names go to
    the company DNS server. All other names, and Tailscale names, stay as they are.
@@ -19,7 +19,7 @@ tray process (always on, about 15 MiB)
   owns the VPN settings: company domain list (mock JSON) + user changes
       |  local socket, one JSON line for each message
       v
-root helper `tinytunl-vpnd` (new; starts on demand, stops when no tunnel is up)
+root helper `warren-vpnd` (new; starts on demand, stops when no tunnel is up)
   starts and stops `openvpn`, adds and removes the DNS rule, guards the routes
       |
       v
@@ -45,7 +45,7 @@ The helper is the trust boundary, because it runs as root.
 - **Hooks**: the helper gives `openvpn` its own hook (the helper program itself in a `hook` mode).
   `openvpn` calls it when a tunnel goes up or down, with the DNS servers and routes that the server sent.
 - **DNS rule**: one entry for each connected profile in the system's temporary settings
-  (`State:/Network/Service/tinytunl-<profile>/DNS`), with the company DNS server and the profile's
+  (`State:/Network/Service/warren-<profile>/DNS`), with the company DNS server and the profile's
   domain list. The helper never changes the default rule. It uses only a DNS server that is inside the
   tunnel's routes, so it ignores a public server such as `8.8.8.8`.
 - **Route guard**: the helper adds the routes itself. It skips a route that overlaps Tailscale
@@ -89,14 +89,14 @@ DomainEntry  { domain, source: "company" | "user", enabled }
 ### Tray menu (native)
 
 ```
-Open TinyTunl
+Open Warren
 Dark Mode
 ---
 VPN
   [x] Staging     connected
   [ ] Util (prod) off
 ---
-Quit TinyTunl
+Quit Warren
 ```
 
 Each profile is a check item. A click turns it on or off. Many profiles can be on at the same time.

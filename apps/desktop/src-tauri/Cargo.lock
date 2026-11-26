@@ -3994,19 +3994,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tinytunl"
-version = "0.1.0"
-dependencies = [
- "dark-light",
- "gtk",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "vpn-helper",
-]
-
-[[package]]
 name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4390,6 +4377,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
 dependencies = [
  "try-lock",
+]
+
+[[package]]
+name = "warren"
+version = "0.1.0"
+dependencies = [
+ "dark-light",
+ "gtk",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "vpn-helper",
 ]
 
 [[package]]

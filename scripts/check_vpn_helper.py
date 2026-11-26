@@ -25,15 +25,15 @@ from bench_memory import footprint_mb
 IS_ROOT = os.geteuid() == 0
 IS_LINUX = sys.platform.startswith("linux")
 if IS_LINUX:
-    SOCKET_PATH = "/run/tinytunl-vpn.sock"
-    HELPER_PATTERN = "libexec/tinytunl-vpnd$"
+    SOCKET_PATH = "/run/warren-vpn.sock"
+    HELPER_PATTERN = "libexec/warren-vpnd$"
     # The system OpenVPN can also run for other VPNs, so match the folder of our profiles.
-    OPENVPN_PATTERN = "openvpn --config /var/lib/tinytunl/profiles/"
+    OPENVPN_PATTERN = "openvpn --config /var/lib/warren/profiles/"
     TUNNEL_PREFIX = "tun"
 else:
-    SOCKET_PATH = "/var/run/tinytunl-vpn.sock"
-    HELPER_PATTERN = "PrivilegedHelperTools/dev.tinytunl.vpnd$"
-    OPENVPN_PATTERN = "TinyTunl/bin/openvpn"
+    SOCKET_PATH = "/var/run/warren-vpn.sock"
+    HELPER_PATTERN = "PrivilegedHelperTools/dev.warren.vpnd$"
+    OPENVPN_PATTERN = "Warren/bin/openvpn"
     TUNNEL_PREFIX = "utun"
 
 
@@ -107,10 +107,10 @@ def our_dns_rules():
             if f"({TUNNEL_PREFIX}" in line and "~" in line.partition("):")[2]
         )
     listing = subprocess.run(
-        ["scutil"], input="list State:/Network/Service/tinytunl-.*/DNS\n",
+        ["scutil"], input="list State:/Network/Service/warren-.*/DNS\n",
         capture_output=True, text=True,
     ).stdout
-    return listing.count("tinytunl-")
+    return listing.count("warren-")
 
 
 def route_interface(address):

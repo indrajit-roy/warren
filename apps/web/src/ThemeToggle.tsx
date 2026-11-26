@@ -1,6 +1,6 @@
 import { observer } from "mobx-react-lite";
 import { themeToggle } from "./App.css.ts";
-import type { ThemeStore } from "@tinytunl/core/theme-store";
+import type { ThemeStore } from "@warren/core/theme-store";
 import { visuallyHidden } from "./ui.css.ts";
 
 /** Icon button that asks the core to switch theme. Disabled until the first theme is known. */

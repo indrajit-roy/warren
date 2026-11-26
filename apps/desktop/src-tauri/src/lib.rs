@@ -1,4 +1,4 @@
-//! TinyTunl runs as two processes that come from this one program.
+//! Warren runs as two processes that come from this one program.
 //!
 //! - The tray process (`tray.rs`) lives for the whole life of the app. It never makes a web view.
 //! - The window process (`window.rs`) lives only while the main window is open.

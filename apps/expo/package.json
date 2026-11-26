@@ -1,5 +1,5 @@
 {
-  "name": "@tinytunl/expo",
+  "name": "@warren/expo",
   "version": "1.0.0",
   "private": true,
   "main": "index.ts",
@@ -10,7 +10,7 @@
     "web": "expo start --web"
   },
   "dependencies": {
-    "@tinytunl/core": "workspace:*",
+    "@warren/core": "workspace:*",
     "@expo/metro-runtime": "~58.0.17",
     "@tauri-apps/api": "catalog:",
     "expo": "~58.0.25",

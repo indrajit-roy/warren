@@ -337,12 +337,12 @@ fn send(app: &AppHandle, request: &Request) {
 }
 
 #[cfg(target_os = "macos")]
-const INSTALLED_HELPER: &str = "/Library/PrivilegedHelperTools/dev.tinytunl.vpnd";
+const INSTALLED_HELPER: &str = "/Library/PrivilegedHelperTools/dev.warren.vpnd";
 #[cfg(target_os = "macos")]
-const INSTALLED_OPENVPN: &str = "/Library/Application Support/TinyTunl/bin/openvpn";
+const INSTALLED_OPENVPN: &str = "/Library/Application Support/Warren/bin/openvpn";
 /// On Linux the helper uses the OpenVPN of the system package, so the app ships only the helper.
 #[cfg(target_os = "linux")]
-const INSTALLED_HELPER: &str = "/usr/local/libexec/tinytunl-vpnd";
+const INSTALLED_HELPER: &str = "/usr/local/libexec/warren-vpnd";
 
 /// True when the two files exist and have the same content.
 fn same_content(first: &Path, second: &Path) -> bool {
@@ -381,7 +381,7 @@ fn bundled_vpn_parts(app: &AppHandle) -> Option<PathBuf> {
 /// True when the installed helper (and on macOS, OpenVPN) are the ones that this app version ships.
 fn helper_is_current(parts: &Path) -> bool {
     let helper_is_current = Path::new(SOCKET_PATH).exists()
-        && same_content(&parts.join("tinytunl-vpnd"), Path::new(INSTALLED_HELPER));
+        && same_content(&parts.join("warren-vpnd"), Path::new(INSTALLED_HELPER));
     #[cfg(target_os = "macos")]
     let helper_is_current =
         helper_is_current && same_content(&parts.join("openvpn"), Path::new(INSTALLED_OPENVPN));
@@ -431,7 +431,7 @@ fn install_helper(parts: &Path) -> Result<(), String> {
             "-e",
             "on run arguments",
             "-e",
-            r#"do shell script "/bin/bash " & quoted form of item 1 of arguments with prompt "TinyTunl needs to install its VPN helper." with administrator privileges"#,
+            r#"do shell script "/bin/bash " & quoted form of item 1 of arguments with prompt "Warren needs to install its VPN helper." with administrator privileges"#,
             "-e",
             "end run",
         ])
@@ -752,7 +752,7 @@ mod tests {
 
     #[test]
     fn same_content_is_true_only_for_equal_files() {
-        let dir = std::env::temp_dir().join(format!("tinytunl-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("warren-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let file = |name: &str, content: &[u8]| {
             let path = dir.join(name);

@@ -4,8 +4,8 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import "@fontsource-variable/geist";
 import "./theme.css.ts";
-import { themeStore } from "@tinytunl/core/theme-store";
-import { vpnStore } from "@tinytunl/core/vpn-store";
+import { themeStore } from "@warren/core/theme-store";
+import { vpnStore } from "@warren/core/vpn-store";
 
 const queryClient = new QueryClient();
 void themeStore.start();

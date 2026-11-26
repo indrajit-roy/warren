@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measures the memory of the TinyTunl app in each state (macOS only).
+"""Measures the memory of the Warren app in each state (macOS only).
 
 It starts the release app, drives it through its automation channel (action names on standard
 input), and reads the memory of the app process and of each web view helper process that macOS
@@ -20,7 +20,7 @@ import time
 
 APP_BUNDLE = os.path.abspath(
     os.path.join(
-        os.path.dirname(__file__), "../apps/desktop/src-tauri/target/release/bundle/macos/TinyTunl.app"
+        os.path.dirname(__file__), "../apps/desktop/src-tauri/target/release/bundle/macos/Warren.app"
     )
 )
 MEBIBYTE = 1024 * 1024
@@ -111,7 +111,7 @@ def one_run(settle_seconds, app_bundle, sample_rows):
     pipe_path = os.path.join(tempfile.mkdtemp(), "actions")
     os.mkfifo(pipe_path)
     subprocess.Popen(
-        ["open", "-n", "-g", "--stdin", pipe_path, "--env", "TINYTUNL_AUTOMATION=1",
+        ["open", "-n", "-g", "--stdin", pipe_path, "--env", "WARREN_AUTOMATION=1",
          "-a", app_bundle, "--args", "--hidden"]
     )
     actions = open(pipe_path, "w")
@@ -189,7 +189,7 @@ def main():
         apps = [run[state]["app"] for run in runs]
         names = sorted({name for run in runs for name in run[state]["helpers"]})
         helpers = ", ".join(
-            f"{name.replace('com.apple.WebKit.', '').replace('tinytunl', 'window process')} "
+            f"{name.replace('com.apple.WebKit.', '').replace('warren', 'window process')} "
             f"{statistics.median(run[state]['helpers'].get(name, 0) for run in runs):.1f}"
             for name in names
         )

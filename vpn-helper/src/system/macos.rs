@@ -19,13 +19,13 @@ use vpn_helper::protocol::{Route, SOCKET_PATH};
 
 use super::last_error_line;
 
-pub const OPENVPN: &str = "/Library/Application Support/TinyTunl/bin/openvpn";
-pub const PROFILE_DIR: &str = "/Library/Application Support/TinyTunl/profiles";
-pub const RUN_DIR: &str = "/var/run/tinytunl-vpn";
-pub const LOG_DIR: &str = "/var/log/tinytunl-vpn";
+pub const OPENVPN: &str = "/Library/Application Support/Warren/bin/openvpn";
+pub const PROFILE_DIR: &str = "/Library/Application Support/Warren/profiles";
+pub const RUN_DIR: &str = "/var/run/warren-vpn";
+pub const LOG_DIR: &str = "/var/log/warren-vpn";
 /// Settings that OpenVPN gets on this system only.
 pub const OPENVPN_SYSTEM_ARGS: &[&str] = &[];
-const DNS_KEY_PREFIX: &str = "State:/Network/Service/tinytunl-";
+const DNS_KEY_PREFIX: &str = "State:/Network/Service/warren-";
 
 /// Gives the socket that launchd made for the helper.
 /// When the helper was not started by launchd (a test run by hand), it makes the socket itself.

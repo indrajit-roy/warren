@@ -17,13 +17,13 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 if sys.platform.startswith("linux"):
     # On Linux the .deb holds the same binary that the build leaves here.
-    APP_BINARY = os.path.join(HERE, "../apps/desktop/src-tauri/target/release/tinytunl")
-    THEME_FILE = os.path.expanduser("~/.config/dev.tinytunl.mvp/theme")
+    APP_BINARY = os.path.join(HERE, "../apps/desktop/src-tauri/target/release/warren")
+    THEME_FILE = os.path.expanduser("~/.config/dev.warren.mvp/theme")
 else:
     APP_BINARY = os.path.join(
-        HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/TinyTunl.app/Contents/MacOS/tinytunl"
+        HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/Warren.app/Contents/MacOS/warren"
     )
-    THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.tinytunl.mvp/theme")
+    THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.warren.mvp/theme")
 REPORT_SCRIPT = (
     "window.__TAURI_INTERNALS__.invoke('report', {text: JSON.stringify({"
     "button: document.querySelector('.theme-toggle')?.textContent ?? null,"
@@ -61,7 +61,7 @@ def main():
         stdin=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env={**os.environ, "TINYTUNL_AUTOMATION": "1"},
+        env={**os.environ, "WARREN_AUTOMATION": "1"},
     )
 
     def send(line, wait_seconds=2):

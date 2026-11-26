@@ -23,9 +23,9 @@ use super::last_error_line;
 
 /// OpenVPN from the system package. It must be version 2.7 or newer for `--dns-updown`.
 pub const OPENVPN: &str = "/usr/sbin/openvpn";
-pub const PROFILE_DIR: &str = "/var/lib/tinytunl/profiles";
-pub const RUN_DIR: &str = "/run/tinytunl-vpn";
-pub const LOG_DIR: &str = "/var/log/tinytunl-vpn";
+pub const PROFILE_DIR: &str = "/var/lib/warren/profiles";
+pub const RUN_DIR: &str = "/run/warren-vpn";
+pub const LOG_DIR: &str = "/var/log/warren-vpn";
 /// Settings that OpenVPN gets on this system only.
 /// OpenVPN 2.7 on Linux can use the kernel's OpenVPN driver (DCO). When such an OpenVPN process is
 /// killed, its interface and routes stay behind. A plain `tun` interface goes away with the process,
@@ -38,7 +38,7 @@ const IP: &str = "/usr/sbin/ip";
 /// The first socket that systemd gives to a service. See `sd_listen_fds(3)`.
 const SYSTEMD_FIRST_SOCKET: RawFd = 3;
 
-/// Gives the socket that systemd made for the helper (`tinytunl-vpnd.socket`).
+/// Gives the socket that systemd made for the helper (`warren-vpnd.socket`).
 /// When the helper was not started by systemd (a test run by hand), it makes the socket itself.
 pub fn listener() -> std::io::Result<UnixListener> {
     let number = |name: &str| std::env::var(name).ok()?.parse::<u32>().ok();

@@ -1,5 +1,5 @@
-import type { ColorName, Colors } from "@tinytunl/core/tokens";
-import { darkColors, lightColors } from "@tinytunl/core/tokens";
+import type { ColorName, Colors } from "@warren/core/tokens";
+import { darkColors, lightColors } from "@warren/core/tokens";
 import { createGlobalTheme, globalStyle } from "@vanilla-extract/css";
 
 /**

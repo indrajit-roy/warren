@@ -6,7 +6,7 @@
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::Mutex,
 };
@@ -87,6 +87,25 @@ fn perform(app: &AppHandle, action: Action) {
         }
         Action::ToggleVpn(profile) => vpn::toggle(app, profile),
         Action::Quit => app.exit(0),
+    }
+}
+
+/// The folder of the app's own files when the app had the name TinyTunl.
+const OLD_CONFIG_DIR: &str = "dev.tinytunl.mvp";
+
+/// Moves the files of the app from its old folder to `new_dir`, so a person who had TinyTunl
+/// keeps the theme and the domain changes. It does nothing when `new_dir` is there already.
+///
+/// Example: `~/Library/Application Support/dev.tinytunl.mvp` becomes `.../dev.warren.mvp`.
+// shortcut: only for people who had TinyTunl, remove when no teammate has it installed.
+fn move_old_config(new_dir: &Path) {
+    let Some(old_dir) = new_dir.parent().map(|parent| parent.join(OLD_CONFIG_DIR)) else {
+        return;
+    };
+    if old_dir.is_dir() && !new_dir.exists() {
+        if let Err(error) = fs::rename(&old_dir, new_dir) {
+            eprintln!("could not move the files of TinyTunl: {error}");
+        }
     }
 }
 
@@ -241,7 +260,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&MenuItem::with_id(
         app,
         "open-window",
-        "Open TinyTunl",
+        "Open Warren",
         true,
         no_key,
     )?)?;
@@ -283,7 +302,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.append(&MenuItem::with_id(
         app,
         "quit",
-        "Quit TinyTunl",
+        "Quit Warren",
         true,
         no_key,
     )?)?;
@@ -320,7 +339,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .icon_as_template(true)
-        .tooltip("TinyTunl")
+        .tooltip("Warren")
         .on_menu_event(|app, event| {
             if let Some(action) = Action::parse(event.id.as_ref()) {
                 perform(app, action);
@@ -342,6 +361,10 @@ pub fn run(context: tauri::Context, open_at_start: bool) {
                 theme: Mutex::new(Theme::Light),
                 window_process: Mutex::new(None),
             });
+            // Before anything reads the saved files.
+            if let Ok(config_dir) = handle.path().app_config_dir() {
+                move_old_config(&config_dir);
+            }
             app.manage(vpn::load(handle));
             build_tray(handle)?;
             set_theme(handle, load_theme(handle));
@@ -349,7 +372,7 @@ pub fn run(context: tauri::Context, open_at_start: bool) {
             // no tunnel runs.
             vpn::refresh(handle);
 
-            if std::env::var_os("TINYTUNL_AUTOMATION").is_some() {
+            if std::env::var_os("WARREN_AUTOMATION").is_some() {
                 listen_for_automation(handle.clone());
             }
             if open_at_start {
@@ -372,4 +395,29 @@ pub fn run(context: tauri::Context, open_at_start: bool) {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_config_moves_once_and_never_over_new_files() {
+        let parent = std::env::temp_dir().join(format!("warren-move-test-{}", std::process::id()));
+        let (old_dir, new_dir) = (parent.join(OLD_CONFIG_DIR), parent.join("dev.warren.mvp"));
+        fs::create_dir_all(&old_dir).unwrap();
+        fs::write(old_dir.join("theme"), "dark").unwrap();
+
+        move_old_config(&new_dir);
+        assert_eq!(fs::read_to_string(new_dir.join("theme")).unwrap(), "dark");
+        assert!(!old_dir.exists(), "the old folder is gone after the move");
+
+        // A person starts the old app again, so both folders are there. The new files must stay.
+        fs::create_dir_all(&old_dir).unwrap();
+        fs::write(old_dir.join("theme"), "light").unwrap();
+        move_old_config(&new_dir);
+        assert_eq!(fs::read_to_string(new_dir.join("theme")).unwrap(), "dark");
+
+        fs::remove_dir_all(&parent).unwrap();
+    }
 }

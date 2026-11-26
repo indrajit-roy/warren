@@ -10,7 +10,7 @@ import {
   visuallyHidden,
 } from "./ui.css.ts";
 import * as styles from "./vpn.css.ts";
-import type { VpnProfile, VpnStore } from "@tinytunl/core/vpn-store";
+import type { VpnProfile, VpnStore } from "@warren/core/vpn-store";
 
 // The plain class names in this file ("vpn-row", "vpn-status", …) are hooks for
 // scripts/check_vpn_app.py. The look comes from the vanilla-extract classes.

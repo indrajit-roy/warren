@@ -1,6 +1,6 @@
 import { observer } from "mobx-react-lite";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
-import { vpnStore } from "@tinytunl/core/vpn-store";
+import { vpnStore } from "@warren/core/vpn-store";
 import { Button } from "../../common/Button";
 import { shared } from "../../common/styles";
 import { useColors } from "../../common/theme";

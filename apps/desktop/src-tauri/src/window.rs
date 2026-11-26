@@ -126,7 +126,7 @@ fn handle_message(app: &AppHandle, message: Message) {
             }
         }
         Message::Eval(script) => {
-            if std::env::var_os("TINYTUNL_AUTOMATION").is_some() {
+            if std::env::var_os("WARREN_AUTOMATION").is_some() {
                 let _ = window.eval(script);
             }
         }
@@ -168,7 +168,7 @@ pub fn run(context: tauri::Context, theme: Theme) {
             #[cfg(target_os = "linux")]
             apply_gtk_theme(theme);
             WebviewWindowBuilder::new(handle, MAIN_WINDOW, WebviewUrl::default())
-                .title("TinyTunl")
+                .title("Warren")
                 .inner_size(900.0, 640.0)
                 .build()?
                 .set_focus()?;

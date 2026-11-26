@@ -1,13 +1,13 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "TinyTunl",
+  "productName": "Warren",
   "version": "0.1.0",
-  "identifier": "dev.tinytunl.mvp",
+  "identifier": "dev.warren.mvp",
   "build": {
     "frontendDist": "../../web/dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "pnpm --filter @tinytunl/web run dev",
-    "beforeBuildCommand": "pnpm --filter @tinytunl/web run build"
+    "beforeDevCommand": "pnpm --filter @warren/web run dev",
+    "beforeBuildCommand": "pnpm --filter @warren/web run build"
   },
   "app": {
     "windows": [],
@@ -22,7 +22,7 @@
       "signingIdentity": "-"
     },
     "resources": {
-      "../../../vpn-helper/target/release/tinytunl-vpnd": "vpn/tinytunl-vpnd"
+      "../../../vpn-helper/target/release/warren-vpnd": "vpn/warren-vpnd"
     },
     "icon": [
       "icons/32x32.png",

@@ -1,7 +1,7 @@
 import { observer } from "mobx-react-lite";
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { vpnStore } from "@tinytunl/core/vpn-store";
+import { vpnStore } from "@warren/core/vpn-store";
 import { Button } from "../../common/Button";
 import { Collapsible } from "../../common/Collapsible";
 import { ErrorNote } from "../../common/ErrorNote";

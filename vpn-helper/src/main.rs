@@ -1,4 +1,4 @@
-//! The root helper of TinyTunl.
+//! The root helper of Warren.
 //!
 //! The service manager (launchd on macOS, systemd on Linux) starts it when a client opens the
 //! socket. It runs one OpenVPN process for each connected
@@ -596,7 +596,7 @@ fn main() {
         _ => run_helper(),
     };
     if let Err(message) = result {
-        eprintln!("tinytunl-vpnd: {message}");
+        eprintln!("warren-vpnd: {message}");
         std::process::exit(1);
     }
 }

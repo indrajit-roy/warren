@@ -1,11 +1,11 @@
 [package]
 name = "vpn-helper"
 version = "0.1.0"
-description = "Root helper of TinyTunl: runs OpenVPN tunnels and owns their DNS rules and routes"
+description = "Root helper of Warren: runs OpenVPN tunnels and owns their DNS rules and routes"
 edition = "2024"
 
 [[bin]]
-name = "tinytunl-vpnd"
+name = "warren-vpnd"
 path = "src/main.rs"
 
 [dependencies]

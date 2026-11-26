@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 
 /// The socket that launchd makes for the helper.
 #[cfg(not(target_os = "linux"))]
-pub const SOCKET_PATH: &str = "/var/run/tinytunl-vpn.sock";
-/// The socket that systemd makes for the helper (`tinytunl-vpnd.socket`).
+pub const SOCKET_PATH: &str = "/var/run/warren-vpn.sock";
+/// The socket that systemd makes for the helper (`warren-vpnd.socket`).
 #[cfg(target_os = "linux")]
-pub const SOCKET_PATH: &str = "/run/tinytunl-vpn.sock";
+pub const SOCKET_PATH: &str = "/run/warren-vpn.sock";
 
 /// One network that the VPN server asks the client to send through the tunnel.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
