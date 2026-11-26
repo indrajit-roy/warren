@@ -59,9 +59,9 @@ open.
 
 - **The tray menu is a native menu.** It needs no web view, so it costs almost nothing to open.
   A custom tray panel made with web technology would cost about as much as the main window.
-- **"Theme" means the theme of this app.** The app does not change the theme of macOS.
+- **"Theme" means the theme of this app.** The app does not change the theme of the system.
 - **The first theme is the theme of the system.** After that the app keeps the user's choice in
-  `~/Library/Application Support/dev.tinytunl.mvp/theme`.
+  `~/Library/Application Support/dev.tinytunl.mvp/theme` (on Linux, `~/.config/dev.tinytunl.mvp/theme`).
 - **The app opens the window at start.** `--hidden` starts the tray only (for launch at login).
 
 ## VPN
@@ -75,7 +75,7 @@ window  --pipe-->  tray process  --socket-->  root helper  -->  openvpn (one for
 
 | Part                                                            | Job                                                                                                                                                                                                     |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `vpn-helper/`                                                   | Root helper `tinytunl-vpnd`. It runs `openvpn`, and it owns the DNS rule and the routes of each tunnel. launchd starts it on demand, and it exits when no tunnel is up and no client is connected. |
+| `vpn-helper/`                                                   | Root helper `tinytunl-vpnd`. It runs `openvpn`, and it owns the DNS rule and the routes of each tunnel. launchd (or systemd on Linux) starts it on demand, and it exits when no tunnel is up and no client is connected. |
 | `apps/desktop/src-tauri/src/vpn.rs`                             | Tray process side: the company domain list (`apps/desktop/src-tauri/mock/vpn-domains.json`), the user's changes, and the link to the helper.                                                            |
 | `packages/core/src/vpn-store.ts`, `apps/web/src/VpnSection.tsx` | The VPN section of the window.                                                                                                                                                                          |
 
@@ -83,11 +83,11 @@ window  --pipe-->  tray process  --socket-->  root helper  -->  openvpn (one for
 - **Window**: connect and disconnect, add a profile (from a Pritunl link or an `.ovpn` file), remove a
   profile, and edit the domain list of each profile.
 - **Pritunl link**: the tray process downloads the profiles of a temporary link
-  (`pritunl://host/ku/...`) with the `curl` of macOS, which checks the server's certificate. Each
+  (`pritunl://host/ku/...`) with the `curl` of the system, which checks the server's certificate. Each
   profile gets the server name from its Pritunl header, and passes the same check as a file.
 - **Split DNS**: for each connected profile, the helper adds one rule to the temporary system
   settings: "names that end in these domains go to the DNS server of this tunnel". It never changes
-  the default DNS. See the rules with `scutil --dns`.
+  the default DNS. See the rules with `scutil --dns` (on Linux, `resolvectl domain`).
 - **Routes**: the helper adds the routes itself. It skips a route that overlaps Tailscale
   (`100.64.0.0/10`), and it never sends all traffic through the VPN.
 - **Safety**: the helper accepts a fixed list of commands, only from the user at the screen. It
@@ -130,7 +130,7 @@ Limits of these numbers:
   drawn on a screen that is on.
 - The open tray menu was not measured, because the script cannot open it without clicks on the
   screen. It is a native menu and makes no web view.
-- macOS on Apple silicon only. Windows and Linux were not built or measured.
+- macOS on Apple silicon only. For Linux, see [Linux](#linux). Windows was not built or measured.
 - The page is small. A real app with more screens uses more memory in the WebContent process.
 
 ## Commands
@@ -177,3 +177,62 @@ When the environment variable `TINYTUNL_AUTOMATION` is set, the tray process rea
 names from standard input: `open-window`, `close-window`, `toggle-theme`, `quit`, and
 `eval <script>` (runs a script in the web page). The check and the benchmark use this. Without the
 variable, the app ignores standard input.
+
+## Linux
+
+The same app runs on Linux. It was built and checked on Ubuntu 26.04 with GNOME on Wayland. The
+tray process, the window process, the pipe, the pages and the VPN logic are the same as on macOS.
+Only the system parts of the helper are different. They are in `vpn-helper/src/system/`
+(`macos.rs` and `linux.rs`).
+
+| Part                  | macOS                                     | Linux                                                         |
+| --------------------- | ----------------------------------------- | ------------------------------------------------------------- |
+| Start of the helper   | launchd socket                            | systemd socket `tinytunl-vpnd.socket`                         |
+| User at the screen    | owner of `/dev/console`                   | user of the active session on `seat0` (logind)                |
+| Split DNS             | `scutil`, one rule for each profile       | systemd-resolved, `~domain` rules on the tunnel interface     |
+| Routes                | `route add`                               | `ip route add ... dev tunN`                                   |
+| OpenVPN               | our build, inside the app                 | the system package, version 2.7 or newer, with DCO turned off |
+| Install of the helper | admin password dialog (`osascript`)       | polkit password dialog (`pkexec`)                             |
+| Package               | zip of `TinyTunl.app`                     | `.deb`                                                        |
+| Tray icon             | black template icon                       | white icon (`icons/tray-linux.png`), for the dark GNOME top bar |
+
+Notes:
+
+- **The theme on Linux.** Tauri only sets the GTK "prefer dark" flag. WebKitGTK also takes a GTK
+  theme whose name ends in `-dark` (such as `Yaru-dark`) as dark. So for light mode, the window
+  process uses the light variant of the system theme. This changes the window process only.
+- **No DCO.** OpenVPN 2.7 on Linux can use the kernel's OpenVPN driver (DCO). When such an OpenVPN
+  process is killed, its interface and routes stay behind. The helper starts OpenVPN with
+  `--disable-dco`, so the interface goes away with the process, as on macOS. Company profiles use
+  AES-128-CBC, which DCO does not support.
+- **Fonts in the Expo page.** React Native Web's own font list starts with Mac and Windows fonts, so
+  Linux fell back to Nimbus Sans, and labels sat too high in their buttons. The Expo text styles
+  use `uiFont` (`apps/expo/src/common/styles.ts`), which starts with `system-ui`: San Francisco on
+  macOS, the GNOME font on Linux. The theme icon is drawn (`ThemeIcon.tsx`), because the "◐"
+  character came from a fallback font on Linux and was cut in half. The Vite page ships its own
+  font (Geist) and did not have this problem.
+- **Tray icon on GNOME.** GNOME shows tray icons only with the AppIndicator extension. Ubuntu has it
+  on by default. On other GNOME systems, install "AppIndicator and KStatusNotifierItem Support".
+
+Build, install and check (Linux):
+
+```
+sudo apt install libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev \
+  libayatana-appindicator3-dev librsvg2-dev openvpn
+vp install
+vp run app:build:expo                   # the .deb is in apps/desktop/src-tauri/target/release/bundle/deb/
+vp run app:package                      # copies the .deb to dist/ and prints a Slack message
+sudo bash scripts/install_vpn_helper_linux.sh    # only for checks without the package
+python3 scripts/check_app.py            # needs the web window build: vp run app:build
+python3 scripts/check_vpn_app.py --profile NAME FILE.ovpn DOMAIN TEST_HOST --profile ...
+sudo python3 scripts/check_vpn_helper.py --profile NAME FILE.ovpn DOMAIN TEST_HOST [--profile ...]
+sudo bash scripts/uninstall_vpn_helper_linux.sh  # removes the helper, its tunnels and saved profiles
+```
+
+Run the checks inside the desktop session (they open the window). Over SSH, give them the session
+variables: `WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$UID
+DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$UID/bus`.
+
+Measured on one Linux laptop (Pss, which splits shared memory between processes): helper 0.7 MiB,
+each `openvpn` 3.7 MiB. With the Expo window open: tray process 19 MiB, window process 69 MiB,
+WebKit web process 137 MiB, WebKit network process 16 MiB.

@@ -4,6 +4,7 @@ import { themeStore } from "@tinytunl/core/theme-store";
 import { vpnStore } from "@tinytunl/core/vpn-store";
 import { Button } from "./src/common/Button";
 import { ErrorNote } from "./src/common/ErrorNote";
+import { ThemeIcon } from "./src/common/ThemeIcon";
 import { shared } from "./src/common/styles";
 import { useColors } from "./src/common/theme";
 import { VpnSection } from "./src/features/vpn/VpnSection";
@@ -31,7 +32,8 @@ const App = observer(function App() {
           </Text>
         )}
         <Button
-          label="◐"
+          label={themeStore.theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          icon={(color) => <ThemeIcon color={color} />}
           look="text"
           disabled={themeStore.theme === undefined}
           onPress={() => void themeStore.toggle()}

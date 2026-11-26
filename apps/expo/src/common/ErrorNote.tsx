@@ -1,4 +1,5 @@
 import { StyleSheet, Text } from "react-native";
+import { uiFont } from "./styles";
 import { useColors } from "./theme";
 
 /**
@@ -21,6 +22,7 @@ export function ErrorNote({ text }: { text: string }) {
 
 const styles = StyleSheet.create({
   note: {
+    ...uiFont,
     marginBottom: 12,
     paddingVertical: 7,
     paddingHorizontal: 12,

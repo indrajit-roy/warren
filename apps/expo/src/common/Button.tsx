@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { pressDepth, useGrip } from "./motion";
-import { shared } from "./styles";
+import { shared, uiFont } from "./styles";
 import { useColors } from "./theme";
 
 /**
@@ -11,14 +12,20 @@ import { useColors } from "./theme";
  *
  * @example
  * <Button label="Add profile" look="accent" onPress={open} />
+ * <Button label="Switch to light mode" look="text" icon={(color) => <ThemeIcon color={color} />} onPress={toggle} />
+ *
+ * With `icon`, the button shows the icon in the colour of the label, and `label` is only the name
+ * that screen readers say.
  */
 export function Button({
   label,
+  icon,
   look = "fill",
   disabled = false,
   onPress,
 }: {
   label: string;
+  icon?: (color: string) => ReactNode;
   look?: "fill" | "accent" | "danger" | "text" | "textAccent" | "textDanger";
   disabled?: boolean;
   onPress: () => void;
@@ -47,10 +54,17 @@ export function Button({
   }));
   const layerStyle = useAnimatedStyle(() => ({ opacity: grip.value * 0.14 }));
   return (
-    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} {...pointerProps}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={icon ? label : undefined}
+      disabled={disabled}
+      onPress={onPress}
+      {...pointerProps}
+    >
       <Animated.View
         style={[
           isText ? styles.textButton : styles.button,
+          icon !== undefined && styles.iconButton,
           { backgroundColor: background, opacity: disabled ? 0.6 : 1 },
           pressStyle,
         ]}
@@ -66,7 +80,11 @@ export function Button({
             ]}
           />
         )}
-        <Text style={[isText ? shared.small : styles.label, { color: textColor }]}>{label}</Text>
+        {icon ? (
+          icon(textColor)
+        ) : (
+          <Text style={[isText ? shared.small : styles.label, { color: textColor }]}>{label}</Text>
+        )}
       </Animated.View>
     </Pressable>
   );
@@ -82,6 +100,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     justifyContent: "center",
   },
+  iconButton: { alignItems: "center" },
   layer: { height: "auto", paddingHorizontal: 0, marginHorizontal: 0 },
-  label: { fontSize: 13, fontWeight: "500" },
+  label: { ...uiFont, fontSize: 13, fontWeight: "500" },
 });

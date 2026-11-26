@@ -5,7 +5,7 @@ import { vpnStore } from "@tinytunl/core/vpn-store";
 import { Button } from "../../common/Button";
 import { Collapsible } from "../../common/Collapsible";
 import { ErrorNote } from "../../common/ErrorNote";
-import { shared } from "../../common/styles";
+import { shared, uiFont } from "../../common/styles";
 import { useColors } from "../../common/theme";
 import { AddProfile } from "./AddProfile";
 import { ProfileRow } from "./ProfileRow";
@@ -64,6 +64,6 @@ export const VpnSection = observer(function VpnSection() {
 const styles = StyleSheet.create({
   head: { minHeight: 28, marginTop: 8, marginBottom: 12 },
   list: { padding: 6 },
-  note: { paddingVertical: 24, textAlign: "center", fontSize: 12 },
+  note: { ...uiFont, paddingVertical: 24, textAlign: "center", fontSize: 12 },
   foot: { marginTop: 12, marginHorizontal: 2, fontWeight: "400" },
 });
