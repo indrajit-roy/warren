@@ -50,8 +50,9 @@
     padding: 10px 0;
     border: 0;
     border-radius: 7px;
-    background: none;
-    color: var(--twilight);
+    /* The one main action of the page. */
+    background: var(--night);
+    color: #eaf0ff;
     font: 600 14px/1 var(--sans);
     cursor: pointer;
     transition:
@@ -59,7 +60,7 @@
       transform 0.12s;
   }
   button:hover {
-    background: rgb(12 29 94 / 0.08);
+    background: var(--twilight);
   }
   button:active {
     transform: scale(0.96);

@@ -3,7 +3,7 @@
   // the first steps in the app, and the open-source notices.
   import { onMount } from "svelte";
   import CopyCommand from "./CopyCommand.svelte";
-  import { downloadUrl, formatSize, loadLatest, type Latest } from "./release";
+  import { loadLatest, type Latest } from "./release";
   import { detectSystem, type System } from "./system";
 
   const systems: { id: System; label: string; needs: string; bar: string; terminal: string }[] = [
@@ -37,11 +37,9 @@
 
   let system = $state<System>(detectSystem());
   let latest = $state<Latest | null>(null);
-  let loadFailed = $state(false);
   let whyIsOpen = $state(false);
 
   const current = $derived(systems.find((item) => item.id === system) ?? systems[0]);
-  const item = $derived(latest ? latest[system] : undefined);
   const command = `curl -fsSL ${location.origin} | sh`;
   const clock = menuBarTime(new Date());
 
@@ -49,7 +47,7 @@
     try {
       latest = await loadLatest();
     } catch {
-      loadFailed = true;
+      // The release file gives only the notices in the footer. The page works without it.
     }
   });
 </script>
@@ -118,16 +116,6 @@
           </p>
           <p>
             {current.needs}
-            {#if item}
-              Or download <a href={downloadUrl(item)} download>version {item.version}</a>
-              ({item.file.split(".").pop()}, {formatSize(item.size)}).
-            {:else if loadFailed}
-              The download list did not load. The command still works.
-            {:else if latest}
-              No package to download yet.
-            {:else}
-              Loading the download…
-            {/if}
           </p>
         </div>
       </section>
@@ -168,25 +156,7 @@
               download will work.
             </p>
           </details>
-          <details>
-            <summary>Install from the zip by hand</summary>
-            <p>
-              Download the zip with Chrome or the Slack app (Safari unzips it by itself). Then paste
-              this in Terminal:
-            </p>
-            <pre><code
-                >T=$(mktemp -d) && ditto -xk ~/Downloads/{item?.file ?? "Warren-VERSION-mac-arm64.zip"} "$T" && rm -rf /Applications/Warren.app && mv "$T/Warren.app" /Applications/ && xattr -dr com.apple.quarantine /Applications/Warren.app && open /Applications/Warren.app</code
-              ></pre>
-          </details>
         {:else}
-          <details>
-            <summary>Install the .deb by hand</summary>
-            <p>Download the package, then:</p>
-            <pre><code
-                >sudo apt install ~/Downloads/{item?.file ?? "Warren-VERSION-linux-amd64.deb"}</code
-              ></pre>
-            <p>apt also installs OpenVPN 2.7 and systemd-resolved, which Warren uses.</p>
-          </details>
           <details>
             <summary>I do not see the icon in the top bar</summary>
             <p>
@@ -544,17 +514,7 @@
   details > :last-child {
     margin-bottom: 16px;
   }
-  pre {
-    margin: 10px 0 0;
-    padding: 12px 14px;
-    border-radius: 10px;
-    background: var(--paper-2);
-    color: var(--night);
-    font: 13px/1.5 var(--mono);
-    white-space: pre-wrap;
-    word-break: break-all;
-  }
-  :not(pre) > code {
+  code {
     font: 0.9em var(--mono);
     color: var(--night);
   }

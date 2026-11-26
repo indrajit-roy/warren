@@ -25,7 +25,6 @@ export const latestSchema = z.object({
   licenses: z.optional(z.string()),
 });
 
-export type Package = z.infer<typeof packageSchema>;
 export type Latest = z.infer<typeof latestSchema>;
 
 /**
@@ -40,25 +39,4 @@ export async function loadLatest(): Promise<Latest> {
   if (!response.ok) throw new Error(`latest.json: HTTP ${response.status}`);
   const body: unknown = await response.json();
   return latestSchema.parse(body);
-}
-
-/**
- * Gives the download address of a package.
- *
- * @example
- * downloadUrl({ version: "0.1.0", file: "Warren-0.1.0-mac-arm64.zip", ... });
- * // "/releases/0.1.0/Warren-0.1.0-mac-arm64.zip"
- */
-export function downloadUrl(item: Package): string {
-  return `/releases/${item.version}/${item.file}`;
-}
-
-/**
- * Writes a file size for people.
- *
- * @example
- * formatSize(9_890_000); // "9.4 MB"
- */
-export function formatSize(bytes: number): string {
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
