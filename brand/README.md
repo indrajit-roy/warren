@@ -36,6 +36,10 @@ The tray glyph has thicker ears than the mark. Use the tray glyph only below 24 
 
 The app window keeps its own accent colour (`accent` in `packages/core/src/tokens.ts`).
 
+The download site (`apps/web`) is light: warm paper `#FAF8F3`, Night for the headings, and a
+softer Light (`#DCE5F9`) for the large mark. One brighter blue (`#2F5FE3`) marks the key facts below
+the heading, and nothing else. Its colours are in `apps/web/src/app.css`.
+
 ## Type
 
 The name is set in Figtree SemiBold (SIL Open Font License). In the logo files it is outlines, so

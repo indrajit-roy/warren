@@ -22,20 +22,21 @@
   .command {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 10px 10px 10px 16px;
-    border: 1px solid var(--line);
+    gap: 8px;
+    padding: 6px 6px 6px 16px;
     border-radius: 10px;
-    background: var(--deep);
+    background: var(--paper-2);
   }
   code {
     flex: 1;
     min-width: 0;
     overflow-x: auto;
     white-space: nowrap;
-    font: 14px/1.5 var(--mono);
-    color: var(--ink);
+    font: 15px/1.5 var(--mono);
+    color: var(--night);
     scrollbar-width: none;
+    /* On a narrow screen the line is longer than the field. The fade shows that it goes on. */
+    mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
   }
   .prompt {
     margin-right: 10px;
@@ -44,20 +45,23 @@
   }
   button {
     flex: none;
-    min-width: 72px;
-    padding: 8px 14px;
+    /* "Copied" is wider than "Copy". The fixed width keeps the field still. */
+    width: 76px;
+    padding: 10px 0;
     border: 0;
     border-radius: 7px;
-    background: var(--glow);
-    color: var(--deep);
+    background: none;
+    color: var(--twilight);
     font: 600 14px/1 var(--sans);
     cursor: pointer;
+    transition:
+      background-color 0.15s,
+      transform 0.12s;
   }
   button:hover {
-    background: var(--light);
+    background: rgb(12 29 94 / 0.08);
   }
-  button:focus-visible {
-    outline: 2px solid var(--light);
-    outline-offset: 2px;
+  button:active {
+    transform: scale(0.96);
   }
 </style>
