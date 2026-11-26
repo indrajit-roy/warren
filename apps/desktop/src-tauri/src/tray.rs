@@ -309,9 +309,16 @@ pub fn refresh_menu(app: &AppHandle) {
 /// `icons/tray.svg`). As a template image, macOS sizes it to the menu bar and colors it to match
 /// light and dark menu bars, like the system icons. The full app icon would look small there,
 /// because its tile has a margin and the mark sits inside the tile.
+///
+/// Linux has no template images. The GNOME top bar is dark in light and dark mode, so Linux gets
+/// a white glyph (`icons/tray-linux.png`, made from `icons/tray-linux.svg`).
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    let icon = tauri::include_image!("icons/tray.png");
+    #[cfg(not(target_os = "macos"))]
+    let icon = tauri::include_image!("icons/tray-linux.png");
     TrayIconBuilder::with_id(TRAY_ID)
-        .icon(tauri::include_image!("icons/tray.png"))
+        .icon(icon)
         .icon_as_template(true)
         .tooltip("TinyTunl")
         .on_menu_event(|app, event| {

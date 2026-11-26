@@ -9,6 +9,35 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 BUNDLE="apps/desktop/src-tauri/target/release/bundle/macos/TinyTunl.app"
 VERSION="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' apps/desktop/src-tauri/tauri.conf.json)"
+
+if [ "$(uname)" = "Linux" ]; then
+  # On Linux the package is a .deb. apt installs OpenVPN 2.7 and systemd-resolved with it.
+  # Example: vp run app:package  ->  dist/TinyTunl-0.1.0-amd64.deb
+  ARCH="$(dpkg --print-architecture)"
+  if [ "${1:-}" != "--no-build" ]; then
+    # The installed app uses the Expo window, as on macOS.
+    pnpm run app:build:expo
+  fi
+  DEB="apps/desktop/src-tauri/target/release/bundle/deb/TinyTunl_${VERSION}_$ARCH.deb"
+  [ -f "$DEB" ] || { echo "no package at $DEB; build it first"; exit 1; }
+  DEB_NAME="TinyTunl-$VERSION-$ARCH.deb"
+  mkdir -p dist
+  cp "$DEB" "dist/$DEB_NAME"
+  MESSAGE="*Install TinyTunl $VERSION on Linux* (Ubuntu 26.04 or newer, $ARCH)
+1. Download \`$DEB_NAME\` from this message. Leave it in Downloads.
+2. Open a terminal and paste:
+\`\`\`
+pkill -x tinytunl; sudo apt install -y ~/Downloads/$DEB_NAME && (setsid tinytunl >/dev/null 2>&1 &)
+\`\`\`
+3. Find the tunnel icon in the top bar. The first time you connect a VPN, Linux asks for your password. This installs the VPN helper."
+  echo
+  echo "Made dist/$DEB_NAME ($(du -h "dist/$DEB_NAME" | cut -f1))"
+  echo "Upload the package to Slack and post this message with it:"
+  echo "------------------------------------------------------------------------"
+  printf '%s\n' "$MESSAGE"
+  exit 0
+fi
+
 ZIP_NAME="TinyTunl-$VERSION.zip"
 ZIP="$ROOT/dist/$ZIP_NAME"
 

@@ -3998,6 +3998,7 @@ name = "tinytunl"
 version = "0.1.0"
 dependencies = [
  "dark-light",
+ "gtk",
  "serde",
  "serde_json",
  "tauri",

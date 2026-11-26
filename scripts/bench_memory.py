@@ -14,6 +14,7 @@ import json
 import os
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -42,7 +43,15 @@ class RusageInfoV2(ctypes.Structure):
 
 
 def footprint_mb(pid):
-    """Gives the physical footprint of a process in MiB (the "Memory" value in Activity Monitor)."""
+    """Gives the physical footprint of a process in MiB (the "Memory" value in Activity Monitor).
+    On Linux it gives the proportional set size (Pss), which splits shared pages between processes."""
+    if sys.platform.startswith("linux"):
+        try:
+            with open(f"/proc/{pid}/smaps_rollup") as rollup:
+                kib = next(int(line.split()[1]) for line in rollup if line.startswith("Pss:"))
+        except (OSError, StopIteration):
+            return None
+        return kib / 1024
     info = RusageInfoV2()
     if libc.proc_pid_rusage(pid, 2, ctypes.byref(info)) != 0:
         return None

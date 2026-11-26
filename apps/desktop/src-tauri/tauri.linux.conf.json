@@ -1,0 +1,18 @@
+{
+  "bundle": {
+    "targets": ["deb"],
+    "resources": {
+      "../../../scripts/install_vpn_helper_linux.sh": "vpn/install_vpn_helper.sh"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "openvpn (>= 2.7)",
+          "systemd-resolved",
+          "curl",
+          "pkexec"
+        ]
+      }
+    }
+  }
+}

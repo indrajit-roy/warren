@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the installed VPN helper through its socket (macOS only).
+"""Checks the installed VPN helper through its socket (macOS and Linux).
 
 It imports profiles, connects them, and checks the DNS rules with real lookups. As root it also
 kills OpenVPN and the helper, to check that nothing stays behind.
@@ -22,8 +22,19 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_memory import footprint_mb
 
-SOCKET_PATH = "/var/run/tinytunl-vpn.sock"
 IS_ROOT = os.geteuid() == 0
+IS_LINUX = sys.platform.startswith("linux")
+if IS_LINUX:
+    SOCKET_PATH = "/run/tinytunl-vpn.sock"
+    HELPER_PATTERN = "libexec/tinytunl-vpnd$"
+    # The system OpenVPN can also run for other VPNs, so match the folder of our profiles.
+    OPENVPN_PATTERN = "openvpn --config /var/lib/tinytunl/profiles/"
+    TUNNEL_PREFIX = "tun"
+else:
+    SOCKET_PATH = "/var/run/tinytunl-vpn.sock"
+    HELPER_PATTERN = "PrivilegedHelperTools/dev.tinytunl.vpnd$"
+    OPENVPN_PATTERN = "TinyTunl/bin/openvpn"
+    TUNNEL_PREFIX = "utun"
 
 
 class Helper:
@@ -52,6 +63,18 @@ class Helper:
             state = json.loads(self.lines.readline())
         raise AssertionError(f"{profile} did not become {kind}")
 
+    def wait_for_domains(self, profile, domains, seconds=10):
+        """Reads events until the profile has the wanted domain list. An answer to a request can be
+        an older state that was still waiting in the socket, so a check must not trust it."""
+        deadline = time.time() + seconds
+        self.socket.settimeout(seconds)
+        state = self.request({"cmd": "status"})
+        while time.time() < deadline:
+            if next(p for p in state["profiles"] if p["id"] == profile)["domains"] == domains:
+                return
+            state = json.loads(self.lines.readline())
+        raise AssertionError(f"{profile} did not get the domains {domains}")
+
     def close(self):
         # The socket stays open until the reader made by makefile() is closed too.
         self.lines.close()
@@ -60,6 +83,10 @@ class Helper:
 
 def resolves(host):
     """True when the system resolver finds an address for the host."""
+    if IS_LINUX:
+        if IS_ROOT:
+            subprocess.run(["resolvectl", "flush-caches"])
+        return subprocess.run(["getent", "ahostsv4", host], capture_output=True).returncode == 0
     if IS_ROOT:
         subprocess.run(["dscacheutil", "-flushcache"])
         subprocess.run(["killall", "-HUP", "mDNSResponder"], stderr=subprocess.DEVNULL)
@@ -72,6 +99,13 @@ def resolves(host):
 
 def our_dns_rules():
     """Gives the number of DNS settings entries that the helper owns."""
+    if IS_LINUX:
+        # One line for each interface, for example "Link 9 (tun0): ~a.example.com".
+        listing = subprocess.run(["resolvectl", "domain"], capture_output=True, text=True).stdout
+        return sum(
+            1 for line in listing.splitlines()
+            if f"({TUNNEL_PREFIX}" in line and "~" in line.partition("):")[2]
+        )
     listing = subprocess.run(
         ["scutil"], input="list State:/Network/Service/tinytunl-.*/DNS\n",
         capture_output=True, text=True,
@@ -81,6 +115,9 @@ def our_dns_rules():
 
 def route_interface(address):
     """Gives the network interface that traffic to the address uses. Example: "utun7"."""
+    if IS_LINUX:
+        words = subprocess.run(["ip", "route", "get", address], capture_output=True, text=True).stdout.split()
+        return words[words.index("dev") + 1] if "dev" in words else ""
     found = subprocess.run(["route", "-n", "get", address], capture_output=True, text=True).stdout
     return next((line.split()[-1] for line in found.splitlines() if "interface:" in line), "")
 
@@ -139,16 +176,18 @@ def main():
 
     name, _, domain, host = profiles[0]
     helper.request({"cmd": "set_domains", "profile": name, "domains": []})
+    helper.wait_for_domains(name, [])
     assert not resolves(host), "an empty domain list must remove the rule"
     helper.request({"cmd": "set_domains", "profile": name, "domains": ["*." + domain.upper()]})
+    helper.wait_for_domains(name, [domain.lower()])
     assert resolves(host), "the new domain list must apply at once"
     print("set_domains: a change applies to a connected tunnel at once")
 
     if not IS_ROOT:
         print("SKIPPED (needs root): memory, kill of OpenVPN, kill of the helper")
     else:
-        helper_pid = process_ids("PrivilegedHelperTools/dev.tinytunl.vpnd$")[0]
-        engines = process_ids("TinyTunl/bin/openvpn")
+        helper_pid = process_ids(HELPER_PATTERN)[0]
+        engines = process_ids(OPENVPN_PATTERN)
         print(f"memory with {len(engines)} tunnels: helper {footprint_mb(helper_pid):.1f} MiB, "
               + ", ".join(f"openvpn {footprint_mb(pid):.1f} MiB" for pid in engines))
 
@@ -160,9 +199,9 @@ def main():
             os.kill(victim, restart)
             time.sleep(15)
             deadline = time.time() + 60
-            while time.time() < deadline and not (route_interface(dns_server).startswith("utun") and resolves(host)):
+            while time.time() < deadline and not (route_interface(dns_server).startswith(TUNNEL_PREFIX) and resolves(host)):
                 time.sleep(2)
-            assert route_interface(dns_server).startswith("utun"), f"no route to {dns_server} after {restart.name}"
+            assert route_interface(dns_server).startswith(TUNNEL_PREFIX), f"no route to {dns_server} after {restart.name}"
             assert resolves(host), f"{host} must resolve after {restart.name}"
         print(f"OpenVPN reconnect (SIGUSR1, SIGHUP): the routes of {name} are back and {host} resolves")
 
@@ -176,12 +215,15 @@ def main():
         helper.close()
         os.kill(helper_pid, signal.SIGKILL)
         time.sleep(1)
-        assert our_dns_rules() > 0, "the test expects a rule to be left by the killed helper"
+        # On Linux, systemd stops the OpenVPN processes of a killed helper, and the DNS rules go
+        # away with their interfaces. On macOS the rules stay until the next helper starts.
+        if not IS_LINUX:
+            assert our_dns_rules() > 0, "the test expects a rule to be left by the killed helper"
         helper = Helper()
         state = helper.request({"cmd": "status"})
         time.sleep(2)
         assert all(p["status"]["kind"] == "off" for p in state["profiles"]), state
-        assert our_dns_rules() == 0 and not process_ids("TinyTunl/bin/openvpn")
+        assert our_dns_rules() == 0 and not process_ids(OPENVPN_PATTERN)
         print("helper killed: the new helper removed the old tunnels and DNS rules")
 
     name, _, domain, _ = profiles[0]
@@ -189,7 +231,7 @@ def main():
     helper.wait_for(name, "connected")
     helper.close()
     time.sleep(14)
-    assert our_dns_rules() == 0 and not process_ids("TinyTunl/bin/openvpn"), \
+    assert our_dns_rules() == 0 and not process_ids(OPENVPN_PATTERN), \
         "the helper must stop the tunnels when no client is connected for 10 seconds"
     print("app gone: the helper stopped the tunnels and removed the DNS rules")
     helper = Helper()
@@ -201,10 +243,10 @@ def main():
     helper.close()
     assert our_dns_rules() == 0
     time.sleep(24)
-    assert not process_ids("PrivilegedHelperTools/dev.tinytunl.vpnd$"), "the idle helper must exit"
+    assert not process_ids(HELPER_PATTERN), "the idle helper must exit"
     helper = Helper()
     assert helper.request({"cmd": "status"})["event"] == "state"
-    print("idle: the helper exits with no tunnel and no client, and launchd starts it again on demand")
+    print("idle: the helper exits with no tunnel and no client, and launchd or systemd starts it again on demand")
     print("ALL CHECKS PASSED")
 
 

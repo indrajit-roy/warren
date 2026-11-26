@@ -11,13 +11,19 @@ Example: python3 scripts/check_app.py
 import json
 import os
 import subprocess
+import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP_BINARY = os.path.join(
-    HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/TinyTunl.app/Contents/MacOS/tinytunl"
-)
-THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.tinytunl.mvp/theme")
+if sys.platform.startswith("linux"):
+    # On Linux the .deb holds the same binary that the build leaves here.
+    APP_BINARY = os.path.join(HERE, "../apps/desktop/src-tauri/target/release/tinytunl")
+    THEME_FILE = os.path.expanduser("~/.config/dev.tinytunl.mvp/theme")
+else:
+    APP_BINARY = os.path.join(
+        HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/TinyTunl.app/Contents/MacOS/tinytunl"
+    )
+    THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.tinytunl.mvp/theme")
 REPORT_SCRIPT = (
     "window.__TAURI_INTERNALS__.invoke('report', {text: JSON.stringify({"
     "button: document.querySelector('.theme-toggle')?.textContent ?? null,"
@@ -66,7 +72,11 @@ def main():
     def page():
         """Asks the web page for its state and gives it as a dictionary."""
         send("eval " + REPORT_SCRIPT, 0)
-        return json.loads(tray.stderr.readline())
+        # On Linux, GTK and WebKit also write warnings to standard error. The report is the
+        # first line that is a JSON object.
+        while not (line := tray.stderr.readline()).startswith("{"):
+            assert line, "the app ended before the page sent its report"
+        return json.loads(line)
 
     try:
         time.sleep(8)

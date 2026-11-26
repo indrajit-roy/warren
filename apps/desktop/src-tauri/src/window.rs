@@ -27,7 +27,40 @@ struct WindowState {
 fn apply_theme(app: &AppHandle, theme: Theme) {
     *app.state::<WindowState>().theme.lock().unwrap() = theme;
     app.set_theme(Some(theme));
+    #[cfg(target_os = "linux")]
+    let _ = app.run_on_main_thread(move || apply_gtk_theme(theme));
     let _ = app.emit(THEME_CHANGED_EVENT, theme);
+}
+
+/// Linux only: makes the GTK theme of this process match `theme`. It must run on the main thread.
+///
+/// Tauri only sets the GTK "prefer dark" flag. WebKitGTK also takes a GTK theme whose name ends in
+/// "-dark" as dark. So with a dark system theme such as "Yaru-dark", the page and the title bar
+/// stay dark. For light, this process uses the light variant ("Yaru"). The system setting does
+/// not change.
+#[cfg(target_os = "linux")]
+fn apply_gtk_theme(theme: Theme) {
+    use gtk::prelude::GtkSettingsExt;
+    use std::sync::OnceLock;
+
+    /// The GTK theme of the system, read before this process changes it.
+    static SYSTEM_THEME: OnceLock<Option<String>> = OnceLock::new();
+    let Some(settings) = gtk::Settings::default() else {
+        return;
+    };
+    let Some(system_theme) = SYSTEM_THEME
+        .get_or_init(|| settings.gtk_theme_name().map(String::from))
+        .as_deref()
+    else {
+        return;
+    };
+    let name = match theme {
+        Theme::Light => system_theme.strip_suffix("-dark").unwrap_or(system_theme),
+        _ => system_theme,
+    };
+    if settings.gtk_theme_name().as_deref() != Some(name) {
+        settings.set_gtk_theme_name(Some(name));
+    }
 }
 
 /// Gives the current theme to the web page. The result is "light" or "dark".
@@ -132,6 +165,8 @@ pub fn run(context: tauri::Context, theme: Theme) {
         .setup(move |app| {
             let handle = app.handle();
             handle.set_theme(Some(theme));
+            #[cfg(target_os = "linux")]
+            apply_gtk_theme(theme);
             WebviewWindowBuilder::new(handle, MAIN_WINDOW, WebviewUrl::default())
                 .title("TinyTunl")
                 .inner_size(900.0, 640.0)

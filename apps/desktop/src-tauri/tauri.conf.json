@@ -22,9 +22,7 @@
       "signingIdentity": "-"
     },
     "resources": {
-      "../../../vpn-helper/target/release/tinytunl-vpnd": "vpn/tinytunl-vpnd",
-      "../../../vendor/openvpn/openvpn": "vpn/openvpn",
-      "../../../scripts/install_vpn_helper.sh": "vpn/install_vpn_helper.sh"
+      "../../../vpn-helper/target/release/tinytunl-vpnd": "vpn/tinytunl-vpnd"
     },
     "icon": [
       "icons/32x32.png",

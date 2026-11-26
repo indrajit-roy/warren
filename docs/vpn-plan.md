@@ -169,7 +169,8 @@ Each step ends with a check that must pass before the next step starts.
 
 Profile sync with the Pritunl server, WireGuard mode, one-time codes, regex for domains, a
 "send all DNS to the company" mode, connect at login, a block of all traffic when the VPN drops,
-Windows and Linux. The helper keeps all macOS-specific code, so another system needs a new helper only.
+Windows. Linux is done: the system parts of the helper are in `vpn-helper/src/system/`, and the
+README has a Linux section.
 
 ## Risks
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Checks the VPN in the app from end to end with no screen (macOS only).
+"""Checks the VPN in the app from end to end with no screen (macOS and Linux).
 
-The VPN helper must be installed (scripts/install_vpn_helper.sh), and no other VPN client may
+The VPN helper must be installed (scripts/install_vpn_helper.sh, or on Linux
+scripts/install_vpn_helper_linux.sh), and no other VPN client may
 be connected. The check drives the tray process through the automation channel and the web page
 through the `eval` channel, and it checks the result with real DNS lookups.
 
@@ -15,15 +16,25 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP_BINARY = os.path.join(
-    HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/TinyTunl.app/Contents/MacOS/tinytunl"
-)
-OVERRIDES_FILE = os.path.expanduser(
-    "~/Library/Application Support/dev.tinytunl.mvp/vpn-overrides.json"
-)
+IS_LINUX = sys.platform.startswith("linux")
+if IS_LINUX:
+    APP_BINARY = os.path.join(HERE, "../apps/desktop/src-tauri/target/release/tinytunl")
+    OVERRIDES_FILE = os.path.expanduser("~/.config/dev.tinytunl.mvp/vpn-overrides.json")
+    HELPER_PATTERN = "libexec/tinytunl-vpnd"
+    OPENVPN_PATTERN = "openvpn --config /var/lib/tinytunl/profiles/"
+else:
+    APP_BINARY = os.path.join(
+        HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/TinyTunl.app/Contents/MacOS/tinytunl"
+    )
+    OVERRIDES_FILE = os.path.expanduser(
+        "~/Library/Application Support/dev.tinytunl.mvp/vpn-overrides.json"
+    )
+    HELPER_PATTERN = "PrivilegedHelperTools/dev.tinytunl.vpnd"
+    OPENVPN_PATTERN = "TinyTunl/bin/openvpn"
 REPORT_SCRIPT = (
     "window.__TAURI_INTERNALS__.invoke('report', {text: JSON.stringify("
     "Object.fromEntries([...document.querySelectorAll('article.vpn-profile')].map(card => "
@@ -44,6 +55,8 @@ def card(profile):
 
 def resolves(host):
     """True when the system resolver finds an address for the host."""
+    if IS_LINUX:
+        return subprocess.run(["getent", "ahostsv4", host], capture_output=True).returncode == 0
     found = subprocess.run(
         ["dscacheutil", "-q", "host", "-a", "name", host], capture_output=True, text=True
     ).stdout
@@ -62,6 +75,8 @@ def wait_until(condition, what, seconds=45):
 
 def dns_table():
     """Gives the DNS table of the system as text."""
+    if IS_LINUX:
+        return subprocess.run(["resolvectl", "domain"], capture_output=True, text=True).stdout
     return subprocess.run(["scutil", "--dns"], capture_output=True, text=True).stdout
 
 
@@ -96,7 +111,11 @@ def main():
     def page():
         """Asks the web page for its VPN cards and gives them as a dictionary."""
         send("eval " + REPORT_SCRIPT, 0)
-        return json.loads(tray.stderr.readline())
+        # On Linux, GTK and WebKit also write warnings to standard error. The report is the
+        # first line that is a JSON object.
+        while not (line := tray.stderr.readline()).startswith("{"):
+            assert line, "the app ended before the page sent its report"
+        return json.loads(line)
 
     def status_is(profile, text):
         return lambda: page().get(profile, {}).get("status") == text
@@ -158,9 +177,9 @@ def main():
 
         send("quit", 5)
         assert tray.poll() == 0, "the tray process must quit"
-        wait_until(lambda: not running("TinyTunl/bin/openvpn"), "quit must stop all tunnels", 10)
+        wait_until(lambda: not running(OPENVPN_PATTERN), "quit must stop all tunnels", 10)
         assert first_domain not in dns_table() and not resolves(first_host)
-        wait_until(lambda: not running("PrivilegedHelperTools/dev.tinytunl.vpnd"), "the helper must exit when idle", 40)
+        wait_until(lambda: not running(HELPER_PATTERN), "the helper must exit when idle", 40)
         print("quit: tunnels, DNS rules and the helper are all gone")
         print("ALL CHECKS PASSED")
     finally:

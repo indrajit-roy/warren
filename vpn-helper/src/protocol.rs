@@ -6,7 +6,11 @@ use std::net::Ipv4Addr;
 use serde::{Deserialize, Serialize};
 
 /// The socket that launchd makes for the helper.
+#[cfg(not(target_os = "linux"))]
 pub const SOCKET_PATH: &str = "/var/run/tinytunl-vpn.sock";
+/// The socket that systemd makes for the helper (`tinytunl-vpnd.socket`).
+#[cfg(target_os = "linux")]
+pub const SOCKET_PATH: &str = "/run/tinytunl-vpn.sock";
 
 /// One network that the VPN server asks the client to send through the tunnel.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -46,6 +50,9 @@ pub enum Request {
     /// From the helper's own hook only (root): the tunnel is up, and this is what the server sent.
     HookUp {
         profile: String,
+        /// The tunnel interface, for example `tun0`. Linux keeps the DNS rule on it.
+        #[serde(default)]
+        device: String,
         gateway: Ipv4Addr,
         routes: Vec<Route>,
         dns: Vec<Ipv4Addr>,

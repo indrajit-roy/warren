@@ -336,8 +336,13 @@ fn send(app: &AppHandle, request: &Request) {
     }
 }
 
+#[cfg(target_os = "macos")]
 const INSTALLED_HELPER: &str = "/Library/PrivilegedHelperTools/dev.tinytunl.vpnd";
+#[cfg(target_os = "macos")]
 const INSTALLED_OPENVPN: &str = "/Library/Application Support/TinyTunl/bin/openvpn";
+/// On Linux the helper uses the OpenVPN of the system package, so the app ships only the helper.
+#[cfg(target_os = "linux")]
+const INSTALLED_HELPER: &str = "/usr/local/libexec/tinytunl-vpnd";
 
 /// True when the two files exist and have the same content.
 fn same_content(first: &Path, second: &Path) -> bool {
@@ -373,17 +378,51 @@ fn bundled_vpn_parts(app: &AppHandle) -> Option<PathBuf> {
         .then_some(parts)
 }
 
-/// True when the installed helper and OpenVPN are the ones that this app version ships.
+/// True when the installed helper (and on macOS, OpenVPN) are the ones that this app version ships.
 fn helper_is_current(parts: &Path) -> bool {
-    Path::new(SOCKET_PATH).exists()
-        && same_content(
-            &parts.join("tinytunl-vpnd"),
-            Path::new(INSTALLED_HELPER),
-        )
-        && same_content(&parts.join("openvpn"), Path::new(INSTALLED_OPENVPN))
+    let helper_is_current = Path::new(SOCKET_PATH).exists()
+        && same_content(&parts.join("tinytunl-vpnd"), Path::new(INSTALLED_HELPER));
+    #[cfg(target_os = "macos")]
+    let helper_is_current =
+        helper_is_current && same_content(&parts.join("openvpn"), Path::new(INSTALLED_OPENVPN));
+    helper_is_current
+}
+
+/// Installs the helper from the app package. polkit shows its admin password dialog for this.
+/// The package puts the script in a folder that only root can change.
+#[cfg(target_os = "linux")]
+fn install_helper(parts: &Path) -> Result<(), String> {
+    let output = Process::new("/usr/bin/pkexec")
+        .arg("/bin/bash")
+        .arg(parts.join("install_vpn_helper.sh"))
+        .output()
+        .map_err(|error| format!("Could not start the install of the VPN helper: {error}"))?;
+    // pkexec ends with 126 when the user closes the dialog, and with 127 when it cannot get
+    // permission. Other codes come from the script.
+    match output.status.code() {
+        Some(0) => Ok(()),
+        Some(126) => {
+            Err("The VPN helper was not installed: you closed the password dialog.".to_owned())
+        }
+        _ => {
+            // The script writes its own reasons to standard output. pkexec and the commands that
+            // the script runs write to standard error.
+            let outputs =
+                [&output.stdout, &output.stderr].map(|bytes| String::from_utf8_lossy(bytes));
+            let reason = outputs
+                .iter()
+                .find_map(|text| text.lines().rev().find(|line| !line.trim().is_empty()))
+                .unwrap_or("no reason given");
+            Err(format!(
+                "The VPN helper was not installed: {}",
+                reason.trim()
+            ))
+        }
+    }
 }
 
 /// Installs the helper from the app bundle. macOS shows its admin password dialog for this.
+#[cfg(target_os = "macos")]
 fn install_helper(parts: &Path) -> Result<(), String> {
     // shortcut: root runs a script from the app bundle, which the user can change; replace with the
     // system's helper registration when the app has an Apple developer signature.
@@ -591,7 +630,7 @@ fn linked_profiles(answer: &str) -> Result<Vec<(String, String)>, String> {
     }
 }
 
-/// Downloads the answer of a Pritunl link with the `curl` of macOS, which checks the server's
+/// Downloads the answer of a Pritunl link with the `curl` of the system, which checks the server's
 /// certificate against the system's list.
 fn download_link(address: &str) -> Result<String, String> {
     let failed = |reason: String| format!("Could not get the profiles from the link: {reason}");

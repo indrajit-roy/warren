@@ -1,6 +1,7 @@
 //! The root helper of TinyTunl.
 //!
-//! launchd starts it when a client opens the socket. It runs one OpenVPN process for each connected
+//! The service manager (launchd on macOS, systemd on Linux) starts it when a client opens the
+//! socket. It runs one OpenVPN process for each connected
 //! profile, and it owns the DNS rule and the routes of each tunnel. It stops when no tunnel is up
 //! and no client is connected.
 //!
@@ -9,16 +10,13 @@
 
 use std::{
     collections::HashMap,
-    ffi::{c_char, c_int},
+    ffi::c_int,
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::Ipv4Addr,
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::{
-            fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-            net::{UnixListener, UnixStream},
-        },
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        net::UnixStream,
     },
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -30,17 +28,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod system;
+
+use system::{
+    LOG_DIR, OPENVPN, OPENVPN_SYSTEM_ARGS, PROFILE_DIR, RUN_DIR, add_route, console_user, listener,
+    peer_user, remove_all_dns_rules, remove_dns_rule, set_dns_rule,
+};
 use vpn_helper::{
-    net::{TAILSCALE_RANGE, overlaps, parse_domain},
+    net::{TAILSCALE_RANGE, overlaps, parse_device, parse_domain},
     profile::{profile_id, validate},
     protocol::{Event, ProfileState, Request, Route, SOCKET_PATH, Status},
 };
 
-const OPENVPN: &str = "/Library/Application Support/TinyTunl/bin/openvpn";
-const PROFILE_DIR: &str = "/Library/Application Support/TinyTunl/profiles";
-const RUN_DIR: &str = "/var/run/tinytunl-vpn";
-const LOG_DIR: &str = "/var/log/tinytunl-vpn";
-const DNS_KEY_PREFIX: &str = "State:/Network/Service/tinytunl-";
 const IDLE_BEFORE_EXIT: Duration = Duration::from_secs(20);
 /// Time that tunnels stay up with no client. It lets the app start again (an update) with no drop.
 const OWNER_GONE_BEFORE_STOP: Duration = Duration::from_secs(10);
@@ -56,6 +55,8 @@ struct Tunnel {
     /// True after the user asked for a disconnect, so the end of the process is not a failure.
     stopping: bool,
     domains: Vec<String>,
+    /// The tunnel interface, for example `tun0`. It is empty until the tunnel is up.
+    device: String,
     dns_servers: Vec<Ipv4Addr>,
     routes_added: Vec<Route>,
     skipped_routes: Vec<String>,
@@ -64,76 +65,6 @@ struct Tunnel {
 struct Helper {
     tunnels: Mutex<HashMap<String, Tunnel>>,
     clients: Mutex<Vec<(u64, UnixStream)>>,
-}
-
-/// Runs `scutil` with a list of commands and gives its output.
-/// Only checked values go into `commands`: profile ids, parsed domains and typed addresses.
-fn run_scutil(commands: &str) -> std::io::Result<String> {
-    let mut scutil = Command::new("/usr/sbin/scutil")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    if let Some(mut input) = scutil.stdin.take() {
-        input.write_all(commands.as_bytes())?;
-    }
-    Ok(String::from_utf8_lossy(&scutil.wait_with_output()?.stdout).into_owned())
-}
-
-/// Removes the DNS rule of a profile. It is safe to call when there is no rule.
-fn remove_dns_rule(profile: &str) {
-    let _ = run_scutil(&format!("remove {DNS_KEY_PREFIX}{profile}/DNS\n"));
-}
-
-/// Makes the rule "names that end in one of `domains` go to `servers`" for a profile.
-/// With no server or no domain there is nothing to rule, so it removes the rule.
-fn set_dns_rule(profile: &str, servers: &[Ipv4Addr], domains: &[String]) {
-    if servers.is_empty() || domains.is_empty() {
-        return remove_dns_rule(profile);
-    }
-    let servers: Vec<String> = servers.iter().map(Ipv4Addr::to_string).collect();
-    let commands = format!(
-        "d.init\nd.add ServerAddresses * {}\nd.add SupplementalMatchDomains * {}\nset {DNS_KEY_PREFIX}{profile}/DNS\n",
-        servers.join(" "),
-        domains.join(" "),
-    );
-    if let Err(error) = run_scutil(&commands) {
-        eprintln!("could not set the DNS rule of {profile}: {error}");
-    }
-}
-
-/// Removes each DNS rule that a helper made, also one that an earlier helper left.
-fn remove_all_dns_rules() {
-    let listing = run_scutil(&format!("list {DNS_KEY_PREFIX}.*/DNS\n")).unwrap_or_default();
-    for key in listing
-        .split_whitespace()
-        .filter(|word| word.starts_with(DNS_KEY_PREFIX))
-    {
-        let _ = run_scutil(&format!("remove {key}\n"));
-    }
-}
-
-/// Sends the traffic for one network through the tunnel.
-fn add_route(route: Route, gateway: Ipv4Addr) -> Result<(), String> {
-    let output = Command::new("/sbin/route")
-        .args(["-n", "add", "-net"])
-        .arg(route.network.to_string())
-        .arg("-netmask")
-        .arg(route.netmask.to_string())
-        .arg(gateway.to_string())
-        .output()
-        .map_err(|error| error.to_string())?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let reason = String::from_utf8_lossy(&output.stderr);
-        Err(reason
-            .lines()
-            .last()
-            .unwrap_or("route add failed")
-            .trim()
-            .to_owned())
-    }
 }
 
 /// Stops the OpenVPN processes that an earlier helper left, then removes all DNS rules.
@@ -262,6 +193,7 @@ impl Helper {
             Request::SetDomains { profile, domains } => self.set_domains(&profile, domains),
             Request::HookUp {
                 profile,
+                device,
                 gateway,
                 routes,
                 dns,
@@ -269,7 +201,7 @@ impl Helper {
                 if !from_root {
                     return Err("only the helper's own hook can send this".to_owned());
                 }
-                self.tunnel_is_up(&profile, gateway, routes, dns)
+                self.tunnel_is_up(&profile, &device, gateway, routes, dns)
             }
         }
     }
@@ -323,7 +255,7 @@ impl Helper {
         {
             tunnel.domains = domains;
             if tunnel.status == Status::Connected {
-                set_dns_rule(&id, &tunnel.dns_servers, &tunnel.domains);
+                set_dns_rule(&id, &tunnel.device, &tunnel.dns_servers, &tunnel.domains);
             }
             return Ok(());
         }
@@ -342,6 +274,7 @@ impl Helper {
             .args(["--route-noexec", "--script-security", "2"])
             .arg("--route-up")
             .arg(format!("{} hook", hook.display()))
+            .args(OPENVPN_SYSTEM_ARGS)
             .args(["--setenv", "CP_PROFILE", &id])
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(io_error)?)
@@ -356,6 +289,7 @@ impl Helper {
                 status: Status::Connecting,
                 stopping: false,
                 domains,
+                device: String::new(),
                 dns_servers: Vec::new(),
                 routes_added: Vec::new(),
                 skipped_routes: Vec::new(),
@@ -377,8 +311,9 @@ impl Helper {
             .get(&id)
             .is_some_and(|tunnel| tunnel.pid == child.id())
         {
-            // The routes go away with the tunnel interface. The DNS rule does not.
-            remove_dns_rule(&id);
+            // The routes go away with the tunnel interface. The DNS rule does on Linux, but not on
+            // macOS.
+            remove_dns_rule(&id, &tunnels[&id].device);
             let _ = fs::remove_file(pid_path(&id));
             if tunnels[&id].stopping {
                 tunnels.remove(&id);
@@ -418,7 +353,7 @@ impl Helper {
         if let Some(tunnel) = self.tunnels.lock().unwrap().get_mut(&id) {
             tunnel.domains = domains;
             if tunnel.status == Status::Connected {
-                set_dns_rule(&id, &tunnel.dns_servers, &tunnel.domains);
+                set_dns_rule(&id, &tunnel.device, &tunnel.dns_servers, &tunnel.domains);
             }
         }
         Ok(())
@@ -429,16 +364,24 @@ impl Helper {
     fn tunnel_is_up(
         &self,
         profile: &str,
+        device: &str,
         gateway: Ipv4Addr,
         routes: Vec<Route>,
         dns: Vec<Ipv4Addr>,
     ) -> Result<(), String> {
+        let device = if device.is_empty() {
+            String::new()
+        } else {
+            parse_device(device)?
+        };
         let mut tunnels = self.tunnels.lock().unwrap();
         let tunnel = tunnels
             .get_mut(profile)
             .filter(|tunnel| !tunnel.stopping)
             .ok_or_else(|| format!("no tunnel runs for {profile}"))?;
 
+        // A reconnect can make a new interface. The rule of the old one went away with it.
+        tunnel.device = device;
         tunnel.skipped_routes.clear();
         for route in routes {
             let name = format!("{} mask {}", route.network, route.netmask);
@@ -448,7 +391,7 @@ impl Helper {
                     .push(format!("{name}: it overlaps the Tailscale range"));
                 continue;
             }
-            match add_route(route, gateway) {
+            match add_route(route, gateway, &tunnel.device) {
                 Ok(()) => {
                     if !tunnel.routes_added.contains(&route) {
                         tunnel.routes_added.push(route);
@@ -464,7 +407,12 @@ impl Helper {
         // A VPN server can also send a public DNS server such as 8.8.8.8. Company names must go
         // to the company server only.
         tunnel.dns_servers = dns.into_iter().filter(Ipv4Addr::is_private).collect();
-        set_dns_rule(profile, &tunnel.dns_servers, &tunnel.domains);
+        set_dns_rule(
+            profile,
+            &tunnel.device,
+            &tunnel.dns_servers,
+            &tunnel.domains,
+        );
         tunnel.status = Status::Connected;
         Ok(())
     }
@@ -522,36 +470,6 @@ fn event_line(event: &Event) -> String {
     line
 }
 
-/// Gives the user id of the process on the other end of a socket.
-fn peer_user(stream: &UnixStream) -> Option<u32> {
-    let (mut user, mut group) = (0, 0);
-    let result = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut user, &mut group) };
-    (result == 0).then_some(user)
-}
-
-/// Gives the socket that launchd made for the helper.
-/// When the helper was not started by launchd (a test run by hand), it makes the socket itself.
-fn listener() -> std::io::Result<UnixListener> {
-    unsafe extern "C" {
-        fn launch_activate_socket(
-            name: *const c_char,
-            fds: *mut *mut c_int,
-            count: *mut usize,
-        ) -> c_int;
-    }
-    let (mut fds, mut count) = (std::ptr::null_mut(), 0);
-    let result = unsafe { launch_activate_socket(c"Listener".as_ptr(), &mut fds, &mut count) };
-    if result == 0 && count > 0 {
-        let listener = unsafe { UnixListener::from_raw_fd(*fds) };
-        unsafe { libc::free(fds.cast()) };
-        return Ok(listener);
-    }
-    let _ = fs::remove_file(SOCKET_PATH);
-    let listener = UnixListener::bind(SOCKET_PATH)?;
-    fs::set_permissions(SOCKET_PATH, fs::Permissions::from_mode(0o666))?;
-    Ok(listener)
-}
-
 /// Runs the helper until it is idle or launchd stops it.
 fn run_helper() -> Result<(), String> {
     if unsafe { libc::geteuid() } != 0 {
@@ -597,7 +515,8 @@ fn run_helper() -> Result<(), String> {
             if is_busy {
                 busy_at = Instant::now();
             } else if busy_at.elapsed() > IDLE_BEFORE_EXIT {
-                // launchd keeps the socket and starts the helper again for the next client.
+                // launchd or systemd keeps the socket and starts the helper again for the next
+                // client.
                 std::process::exit(0);
             }
         }
@@ -605,9 +524,7 @@ fn run_helper() -> Result<(), String> {
 
     for (client_id, stream) in listener.incoming().flatten().enumerate() {
         // Only the user at the screen may control the VPN. Root is the helper's own hook.
-        let console_user = fs::metadata("/dev/console")
-            .map(|console| console.uid())
-            .ok();
+        let console_user = console_user();
         let Some(user) =
             peer_user(&stream).filter(|user| *user == 0 || Some(*user) == console_user)
         else {
@@ -650,6 +567,7 @@ fn run_hook() -> Result<(), String> {
     }
     let request = Request::HookUp {
         profile: variable("CP_PROFILE").ok_or("CP_PROFILE is not set")?,
+        device: variable("dev").unwrap_or_default(),
         gateway: address(variable("route_vpn_gateway").ok_or("route_vpn_gateway is not set")?)?,
         routes,
         dns: numbered("foreign_option_")

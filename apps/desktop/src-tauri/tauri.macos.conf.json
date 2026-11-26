@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "../../../vendor/openvpn/openvpn": "vpn/openvpn",
+      "../../../scripts/install_vpn_helper.sh": "vpn/install_vpn_helper.sh"
+    }
+  }
+}
