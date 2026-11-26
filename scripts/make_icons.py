@@ -8,7 +8,8 @@ Sources (edit these, never the PNG files):
   apps/desktop/src-tauri/icons/tray-linux.svg  top bar glyph for Linux (white)
   brand/mark.svg, brand/logo.svg, brand/logo-white.svg
 
-The download site (apps/web/public) gets copies of logo.svg, mark.svg and tray.svg.
+The download site (apps/web/public) gets copies of logo.svg and tray.svg. The page draws the large
+mark itself (apps/web/src/App.svelte), with the shapes of brand/mark.svg, so that the ears can move.
 
 Needs `rsvg-convert` (brew install librsvg, or apt install librsvg2-bin). `icon.icns` needs
 `iconutil`, which only macOS has. On Linux the script keeps the old `icon.icns` and says so.
@@ -129,7 +130,7 @@ def main() -> None:
     for name in ("logo", "logo-white"):
         subprocess.run(["rsvg-convert", "-h", "240", "-o", str(BRAND / f"png/{name}.png"), str(BRAND / f"{name}.svg")], check=True)
     # Download site: the page draws these sources as they are.
-    for source in (BRAND / "logo.svg", BRAND / "mark.svg", ICONS / "tray.svg"):
+    for source in (BRAND / "logo.svg", ICONS / "tray.svg"):
         shutil.copy(source, WEB / source.name)
     print("icons made")
 

@@ -63,7 +63,17 @@
   </div>
 
   <div class="art" aria-hidden="true">
-    <div class="disc"></div>
+    <!-- The large mark, drawn here and not from a file, so that the ears can move. The rabbit is
+         the page colour on top of the disc. The shapes are those of brand/mark.svg. -->
+    <svg class="disc" viewBox="5 5 90 90">
+      <clipPath id="opening"><circle cx="50" cy="50" r="45" /></clipPath>
+      <circle cx="50" cy="50" r="45" />
+      <g clip-path="url(#opening)">
+        <g class="ear left"><ellipse cx="41" cy="50" rx="8" ry="19" transform="rotate(-10 41 50)" /></g>
+        <g class="ear right"><ellipse cx="59" cy="50" rx="8" ry="19" transform="rotate(10 59 50)" /></g>
+        <circle cx="50" cy="86" r="21" />
+      </g>
+    </svg>
     <div class="menu">
       <span>Open Warren</span>
       <span>Dark Mode</span>
@@ -205,13 +215,10 @@
     overflow-x: clip;
   }
 
-  /* The mark, in the colour of the text. Two sources: the brand mark and the bolder tray glyph. */
-  .glyph,
-  .disc {
+  /* The tray glyph, in the colour of the text. */
+  .glyph {
     background: currentColor;
     mask: url("/tray.svg") center / contain no-repeat;
-  }
-  .glyph {
     display: inline-block;
     width: 17px;
     height: 17px;
@@ -288,8 +295,62 @@
     right: -130px;
     width: 600px;
     aspect-ratio: 1;
-    color: var(--sky);
-    mask-image: url("/mark.svg");
+    fill: var(--sky);
+  }
+  .disc g {
+    fill: var(--paper);
+  }
+  /* Every 9 seconds the right ear swings out and settles, and the left ear follows. An ear turns
+     around its base, where it meets the head. The first time is about 3 seconds after the page
+     opens. */
+  .ear {
+    animation: 9s cubic-bezier(0.45, 0, 0.3, 1) -5s infinite;
+  }
+  .ear.right {
+    transform-origin: 55.7px 68.7px;
+    animation-name: ear-swing;
+  }
+  .ear.left {
+    transform-origin: 44.3px 68.7px;
+    animation-name: ear-follow;
+  }
+  @keyframes ear-swing {
+    0%,
+    85.8% {
+      transform: rotate(0);
+    }
+    90.7% {
+      transform: rotate(14deg);
+    }
+    95.1% {
+      transform: rotate(-3deg);
+    }
+    97.8% {
+      transform: rotate(1deg);
+    }
+    100% {
+      transform: rotate(0);
+    }
+  }
+  @keyframes ear-follow {
+    0%,
+    88.4% {
+      transform: rotate(0);
+    }
+    92.9% {
+      transform: rotate(-10deg);
+    }
+    96.9% {
+      transform: rotate(2deg);
+    }
+    100% {
+      transform: rotate(0);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ear {
+      animation: none;
+    }
   }
   .menu {
     position: absolute;
