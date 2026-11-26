@@ -140,6 +140,7 @@ Limits of these numbers:
 | `vp install`                             | Installs the packages.                                                         |
 | `vp run app:dev`                         | Runs the app in development mode.                                              |
 | `vp run app:build`                       | Builds `apps/desktop/src-tauri/target/release/bundle/macos/Warren.app`. |
+| `vp run app:install`                     | Builds the app, installs it on this machine and starts it (macOS and Linux).  |
 | `vp run app:check`                       | End-to-end check of the built app. It needs no screen.                         |
 | `vp run app:bench`                       | Memory benchmark of the built app.                                             |
 | `cargo test` in `apps/desktop/src-tauri` | Test of the pipe messages.                                                     |
