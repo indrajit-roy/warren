@@ -304,7 +304,11 @@
      around its base, where it meets the head. The first time is about 3 seconds after the page
      opens. */
   .ear {
-    animation: 9s cubic-bezier(0.45, 0, 0.3, 1) -5s infinite;
+    /* Not the short form "animation": it has no name here, and the build then makes it "none". */
+    animation-duration: 9s;
+    animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1);
+    animation-delay: -5s;
+    animation-iteration-count: infinite;
   }
   .ear.right {
     transform-origin: 55.7px 68.7px;
