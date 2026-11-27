@@ -620,15 +620,14 @@
     margin-top: 4px;
   }
 
-  /* No room for the menu next to the text: the mark moves to the corner, behind the heading. */
+  /* Tablet: no room for the menu next to the text. The mark keeps its place, a little smaller. */
   @media (max-width: 1119px) {
     .menu {
       display: none;
     }
     .disc {
-      top: -102px;
       right: -110px;
-      width: 420px;
+      width: 480px;
     }
   }
   @media (max-width: 599px) {
