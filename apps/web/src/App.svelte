@@ -291,9 +291,11 @@
   }
   .disc {
     position: absolute;
-    top: 136px;
-    right: -130px;
-    width: 600px;
+    /* The px values are the look on a 1512px laptop screen. On a wider screen the mark grows with
+       the screen width (vw = px / 15.12), so it takes the same part of the screen as there. */
+    top: max(136px, 9vw);
+    right: min(-130px, -8.6vw);
+    width: max(600px, 39.68vw);
     aspect-ratio: 1;
     fill: var(--sky);
   }
@@ -626,19 +628,22 @@
       display: none;
     }
   }
-  @media (max-width: 599px) {
+  @media (max-width: 799px) {
     .bar-in,
     main {
       padding: 0 20px;
     }
+    /* The look of a 390px phone (top -52px, right -70px, width 220px), in proportion to the
+       screen width, so the mark has the same size and place on every phone. */
     .disc {
-      top: -52px;
-      right: -70px;
-      width: 220px;
+      top: -13.33vw;
+      right: -17.95vw;
+      width: 56.41vw;
     }
-    /* Keeps the heading below the mark. */
+    /* Keeps the heading below the mark: the mark ends at 43.08vw, and the heading starts 88px
+       below the top of the page before this margin (80px on a 390px phone). */
     h1 {
-      margin-top: 80px;
+      margin-top: calc(43.08vw - 88px);
     }
     .proofs {
       grid-template-columns: 1fr;
