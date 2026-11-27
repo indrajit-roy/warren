@@ -620,14 +620,10 @@
     margin-top: 4px;
   }
 
-  /* Tablet: no room for the menu next to the text. The mark keeps its place, a little smaller. */
+  /* Tablet: no room for the menu next to the text. The mark stays as on desktop. */
   @media (max-width: 1119px) {
     .menu {
       display: none;
-    }
-    .disc {
-      right: -110px;
-      width: 480px;
     }
   }
   @media (max-width: 599px) {
