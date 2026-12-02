@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks the VPN in the app from end to end with no screen (macOS and Linux).
 
-The VPN helper must be installed (scripts/install_vpn_helper.sh, or on Linux
+The VPN helper must be installed (scripts/install_vpn_helper.sh, or on Linux the package or
 scripts/install_vpn_helper_linux.sh), and no other VPN client may
 be connected. The check drives the tray process through the automation channel and the web page
 through the `eval` channel, and it checks the result with real DNS lookups.
@@ -24,7 +24,8 @@ IS_LINUX = sys.platform.startswith("linux")
 if IS_LINUX:
     APP_BINARY = os.path.join(HERE, "../apps/desktop/src-tauri/target/release/warren")
     OVERRIDES_FILE = os.path.expanduser("~/.config/dev.warren.mvp/vpn-overrides.json")
-    HELPER_PATTERN = "libexec/warren-vpnd"
+    # The package puts the helper in /usr/libexec/warren/, the developer script in /usr/local/libexec/.
+    HELPER_PATTERN = "libexec/(warren/)?warren-vpnd"
     OPENVPN_PATTERN = "openvpn --config /var/lib/warren/profiles/"
 else:
     APP_BINARY = os.path.join(

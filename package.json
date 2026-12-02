@@ -13,6 +13,7 @@
     "app:build": "bash scripts/build.sh",
     "app:install": "bash scripts/install.sh",
     "app:package": "bash scripts/package.sh",
+    "app:package:linux": "bash scripts/package_linux.sh",
     "app:publish": "bash scripts/publish.sh",
     "app:check": "python3 scripts/check_app.py",
     "app:bench": "python3 scripts/bench_memory.py"
