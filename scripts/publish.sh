@@ -6,8 +6,9 @@
 # 4. Deploys the page and its Worker (apps/web).
 # It prints the message to post in Slack.
 #
-# Make the macOS zip here (vp run app:package). Make the .deb on Linux with the same command and copy
-# it into dist/ here. A system with no package in dist/ keeps its last published package.
+# Make the macOS zip here (vp run app:package), and the Linux .deb and .rpm with
+# vp run app:package:linux (an Ubuntu 24.04 container). A system with no package in dist/ keeps its
+# last published package.
 # Needs a Cloudflare login: CLOUDFLARE_API_TOKEN, or `wrangler login` (pnpm --filter @warren/web exec wrangler login).
 # Example: vp run app:publish
 set -eu
@@ -38,7 +39,9 @@ fi
 
 MAC="dist/Warren-$VERSION-mac-arm64.zip"
 LINUX="dist/Warren-$VERSION-linux-amd64.deb"
-[ -f "$MAC" ] || [ -f "$LINUX" ] || { echo "no package for $VERSION in dist/; run vp run app:package"; exit 1; }
+LINUX_RPM="dist/Warren-$VERSION-linux-x86_64.rpm"
+[ -f "$MAC" ] || [ -f "$LINUX" ] || [ -f "$LINUX_RPM" ] ||
+  { echo "no package for $VERSION in dist/; run vp run app:package"; exit 1; }
 
 # The current latest.json, or an empty one before the first release.
 if ! wrangler r2 object get "$BUCKET/latest.json" --remote --file "$WORK/latest.json" >/dev/null 2>&1; then
@@ -46,7 +49,7 @@ if ! wrangler r2 object get "$BUCKET/latest.json" --remote --file "$WORK/latest.
 fi
 
 # A published version must not change: browsers and Cloudflare keep its files for a year.
-for SYSTEM_FILE in "mac:$MAC" "linux:$LINUX"; do
+for SYSTEM_FILE in "mac:$MAC" "linux:$LINUX" "linuxRpm:$LINUX_RPM"; do
   SYSTEM="${SYSTEM_FILE%%:*}"
   FILE="${SYSTEM_FILE#*:}"
   [ -f "$FILE" ] || continue
@@ -63,6 +66,7 @@ done
 IMMUTABLE="public, max-age=31536000, immutable"
 [ -f "$MAC" ] && put "$ROOT/$MAC" "releases/$VERSION/$(basename "$MAC")" application/zip "$IMMUTABLE"
 [ -f "$LINUX" ] && put "$ROOT/$LINUX" "releases/$VERSION/$(basename "$LINUX")" application/vnd.debian.binary-package "$IMMUTABLE"
+[ -f "$LINUX_RPM" ] && put "$ROOT/$LINUX_RPM" "releases/$VERSION/$(basename "$LINUX_RPM")" application/x-rpm "$IMMUTABLE"
 
 NOTICES="vendor/openvpn/notices.json"
 if [ -f "$MAC" ]; then
@@ -77,12 +81,12 @@ if [ -f "$MAC" ]; then
 fi
 
 # Writes the new latest.json: the packages of this version, the notices, and the rest unchanged.
-python3 - "$WORK/latest.json" "$VERSION" "$MAC" "$LINUX" "$NOTICES" <<'PYEOF'
+python3 - "$WORK/latest.json" "$VERSION" "$MAC" "$LINUX" "$LINUX_RPM" "$NOTICES" <<'PYEOF'
 import datetime, hashlib, json, os, sys
-latest_path, version, mac, linux, notices = sys.argv[1:]
+latest_path, version, mac, linux, linux_rpm, notices = sys.argv[1:]
 latest = json.load(open(latest_path))
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-for system, path in (("mac", mac), ("linux", linux)):
+for system, path in (("mac", mac), ("linux", linux), ("linuxRpm", linux_rpm)):
     if os.path.isfile(path):
         data = open(path, "rb").read()
         latest[system] = {
@@ -101,7 +105,7 @@ put "$WORK/latest.json" latest.json application/json "public, max-age=60"
 
 pnpm --filter @warren/web run deploy
 
-MESSAGE="*Install Warren $VERSION* (Mac with Apple silicon, or Ubuntu 26.04+)
+MESSAGE="*Install Warren $VERSION* (Mac with Apple silicon; Ubuntu 24.04+, Debian 13 or Fedora 43+)
 Open $SITE, or paste this in Terminal:
 \`\`\`
 curl -fsSL $SITE | sh

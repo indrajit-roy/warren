@@ -6,7 +6,9 @@
  *   /install.sh             the install script, as text
  *   /latest.json            the newest release (written by scripts/publish.sh)
  *   /download/mac           goes to the newest macOS zip
- *   /download/linux.sha256  the SHA-256 of the newest Linux package, for the install script
+ *   /download/linux         goes to the newest .deb (also /download/linux-deb)
+ *   /download/linux-rpm     goes to the newest .rpm
+ *   /download/linux.sha256  the SHA-256 of the newest .deb, for the install script (each name has one)
  *   /releases/..., /sources/...  files from the R2 bucket
  */
 import { latestSchema, type Latest } from "../src/release";
@@ -16,12 +18,20 @@ interface Env {
   RELEASES: R2Bucket;
 }
 
-/** The systems that have a package. */
-type System = "mac" | "linux";
+/** The names in /download/<name>, each with its key in latest.json. */
+const packageKeys = {
+  mac: "mac",
+  linux: "linux",
+  "linux-deb": "linux",
+  "linux-rpm": "linuxRpm",
+} as const satisfies Record<string, keyof Latest>;
 
-/** Tells if a name from the address is a system that has a package. */
-function isSystem(name: string): name is System {
-  return name === "mac" || name === "linux";
+/** A name in /download/<name>. */
+type PackageName = keyof typeof packageKeys;
+
+/** Tells if a name from the address is a package name. */
+function isPackageName(name: string): name is PackageName {
+  return Object.hasOwn(packageKeys, name);
 }
 
 /**
@@ -70,17 +80,17 @@ async function serveObject(env: Env, request: Request, key: string): Promise<Res
 }
 
 /**
- * Answers /download/<system> (a redirect to the newest package) and /download/<system>.sha256.
+ * Answers /download/<name> (a redirect to the newest package) and /download/<name>.sha256.
  *
  * @example
  * serveDownload(env, url, "mac"); // 302 to /releases/0.1.0/Warren-0.1.0-mac-arm64.zip
  */
 async function serveDownload(env: Env, url: URL, name: string): Promise<Response> {
   const wantsHash = name.endsWith(".sha256");
-  const system = wantsHash ? name.slice(0, -".sha256".length) : name;
-  if (!isSystem(system)) return new Response("Not found\n", { status: 404 });
-  const entry = (await readLatest(env))?.[system];
-  if (!entry) return new Response(`No Warren package for ${system} yet.\n`, { status: 404 });
+  const packageName = wantsHash ? name.slice(0, -".sha256".length) : name;
+  if (!isPackageName(packageName)) return new Response("Not found\n", { status: 404 });
+  const entry = (await readLatest(env))?.[packageKeys[packageName]];
+  if (!entry) return new Response(`No Warren package for ${packageName} yet.\n`, { status: 404 });
   if (wantsHash) {
     return new Response(`${entry.sha256}\n`, {
       headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },

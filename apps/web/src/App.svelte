@@ -6,20 +6,31 @@
   import { loadLatest, type Latest } from "./release";
   import { detectSystem, type System } from "./system";
 
-  const systems: { id: System; label: string; needs: string; bar: string; terminal: string }[] = [
+  const systems: {
+    id: System;
+    label: string;
+    needs: string;
+    bar: string;
+    terminal: string;
+    /** What happens at the first connect. */
+    helper: string;
+  }[] = [
     {
       id: "mac",
       label: "macOS",
       needs: "For Macs with an M1 chip or newer.",
       bar: "menu bar",
       terminal: "Terminal",
+      helper:
+        "The first time, macOS asks for your password. This installs the small helper that starts the VPN.",
     },
     {
       id: "linux",
       label: "Linux",
-      needs: "For Ubuntu 26.04 or newer (amd64).",
+      needs: "For Ubuntu 24.04 or newer, Debian 13, and Fedora 43 or newer (amd64).",
       bar: "top bar",
       terminal: "a terminal",
+      helper: "The install command already set up the small helper that starts the VPN.",
     },
   ];
 
@@ -151,8 +162,7 @@
           </li>
           <li>
             <span>
-              <strong>Connect.</strong> The first time, {current.label} asks for your password. This installs
-              the small helper that starts the VPN.
+              <strong>Connect.</strong> {current.helper}
             </span>
           </li>
         </ol>
@@ -174,8 +184,18 @@
           <details>
             <summary>I do not see the icon in the top bar</summary>
             <p>
-              GNOME shows tray icons only with the AppIndicator extension. Ubuntu has it on. On other
-              GNOME systems, install “AppIndicator and KStatusNotifierItem Support”.
+              GNOME shows tray icons only with the AppIndicator extension. Ubuntu has it on. On
+              Fedora, the install command turns it on: log out and in once. On other GNOME systems,
+              install “AppIndicator and KStatusNotifierItem Support”.
+            </p>
+          </details>
+          <details>
+            <summary>The install command stops and talks about systemd-resolved</summary>
+            <p>
+              Warren sends the company domains of each VPN to its DNS server through
+              systemd-resolved. Ubuntu and Fedora use it from the start. Debian does not. The
+              command does not change how your whole system finds names by itself: it shows the
+              commands that turn systemd-resolved on.
             </p>
           </details>
         {/if}

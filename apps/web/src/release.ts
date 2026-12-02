@@ -20,7 +20,10 @@ const noticeSchema = z.object({
 /** latest.json, which scripts/publish.sh writes to R2 at each release. */
 export const latestSchema = z.object({
   mac: z.optional(packageSchema),
+  /** The .deb for Ubuntu and Debian. */
   linux: z.optional(packageSchema),
+  /** The .rpm for Fedora, Silverblue and Bazzite. */
+  linuxRpm: z.optional(packageSchema),
   notices: z._default(z.array(noticeSchema), []),
   licenses: z.optional(z.string()),
 });
