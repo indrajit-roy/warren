@@ -146,7 +146,9 @@ Limits of these numbers:
 | `vp run app:dev`                         | Runs the app in development mode.                                              |
 | `vp run app:build`                       | Builds `apps/desktop/src-tauri/target/release/bundle/macos/Warren.app`. |
 | `vp run app:install`                     | Builds the app, installs it on this machine and starts it (macOS and Linux).  |
-| `vp run app:package`                     | Builds the app and puts the zip (macOS) or `.deb` (Linux) in `dist/`. |
+| `vp run app:package`                     | Builds the app and puts the zip (macOS) in `dist/`. |
+| `vp run app:package:linux`               | Builds the `.deb` and `.rpm` in an Ubuntu 24.04 container and puts them in `dist/`. |
+| `bash scripts/check_install_linux.sh`    | Checks the install command with the Linux packages on fresh Ubuntu, Debian and Fedora containers (macOS). With `--tunnel`, also real tunnels and DNS rules against a test VPN server. With `--live`, the published site in place of a local copy. |
 | `vp run app:publish`                     | Publishes `dist/` on https://warren.naru.fyi. |
 | `vp run web:dev`                         | Runs the download page. |
 | `vp run app:check`                       | End-to-end check of the built app. It needs no screen.                         |
@@ -184,22 +186,29 @@ packages. The packages are in the R2 bucket `warren-releases`.
 | ------------------------------- | ------------------------------------------------------------------------------ |
 | `/`                             | The page. When `curl` or `wget` asks, the install script (`apps/web/public/install.sh`). |
 | `/latest.json`                  | The newest package for each system, with size and SHA-256, and the notices.     |
-| `/download/mac`, `/download/linux` | Goes to the newest package. Add `.sha256` for its checksum.                  |
+| `/download/mac`, `/download/linux`, `/download/linux-rpm` | Goes to the newest zip, `.deb` or `.rpm`. Add `.sha256` for its checksum. |
 | `/releases/<version>/...`       | The packages. A published version never changes.                               |
 | `/sources/...`                  | The OpenVPN and LZO sources and the license texts (GPLv2 asks for them).        |
 
 The install script works on macOS and Linux. On macOS it downloads with `curl`, which does not add
 the "downloaded from the internet" mark, so the unsigned app opens with no extra step. On Linux it
-installs the `.deb` with apt. To update, run the same line again.
+reads the system and installs the `.deb` with apt (Ubuntu 24.04 and newer, Debian 13), the `.rpm`
+with dnf (Fedora 43 and newer), or the `.rpm` with rpm-ostree (Silverblue, Bazzite). Before that,
+it checks that systemd-resolved answers the names of the system (see [Linux](#linux)). On a Linux
+system with no `curl`, `wget -qO- https://warren.naru.fyi | sh` works too. To update, run the same
+line again.
 
 To make a release:
 
 1. Raise `version` in `apps/desktop/src-tauri/tauri.conf.json`.
 2. On the Mac: `vp run app:package` makes `dist/Warren-<version>-mac-arm64.zip`.
-3. On Linux: `vp run app:package` makes `dist/Warren-<version>-linux-amd64.deb`. Copy it into
-   `dist/` on the Mac.
-4. `vp run app:publish` uploads both, writes `latest.json`, deploys the site and prints the Slack
-   message. It needs a Cloudflare login (`pnpm --filter @warren/web exec wrangler login`) or
+3. On the Mac: `vp run app:package:linux` makes `dist/Warren-<version>-linux-amd64.deb` and
+   `dist/Warren-<version>-linux-x86_64.rpm` in an Ubuntu 24.04 container (Apple's `container`
+   tool; Docker or Podman on Linux). Then `bash scripts/check_install_linux.sh --tunnel` installs
+   them on fresh systems and connects tunnels to a test VPN server. The first run builds a test
+   kernel with tun (about 10 minutes).
+4. `vp run app:publish` uploads the packages in `dist/`, writes `latest.json`, deploys the site and
+   prints the Slack message. It needs a Cloudflare login (`pnpm --filter @warren/web exec wrangler login`) or
    `CLOUDFLARE_API_TOKEN`.
 
 `vp run web:dev` runs the page alone. `pnpm --filter @warren/web run preview` runs the page and the
@@ -221,7 +230,10 @@ variable, the app ignores standard input.
 
 ## Linux
 
-The same app runs on Linux. It was built and checked on Ubuntu 26.04 with GNOME on Wayland. The
+The same app runs on Linux. It was built and checked on Ubuntu 26.04 with GNOME on Wayland, and
+its packages install on fresh Ubuntu 24.04 and 26.04, Debian 13, and Fedora 43 and 45
+(`scripts/check_install_linux.sh`). On all of them except Fedora 45, tunnels and DNS rules work
+with a test VPN server (`--tunnel`; systemd 262 of Fedora 45 does not start under Rosetta). The
 tray process, the window process, the pipe, the pages and the VPN logic are the same as on macOS.
 Only the system parts of the helper are different. They are in `vpn-helper/src/system/`
 (`macos.rs` and `linux.rs`).
@@ -232,9 +244,9 @@ Only the system parts of the helper are different. They are in `vpn-helper/src/s
 | User at the screen    | owner of `/dev/console`                   | user of the active session on `seat0` (logind)                |
 | Split DNS             | `scutil`, one rule for each profile       | systemd-resolved, `~domain` rules on the tunnel interface     |
 | Routes                | `route add`                               | `ip route add ... dev tunN`                                   |
-| OpenVPN               | our build, inside the app                 | the system package, version 2.7 or newer, with DCO turned off |
-| Install of the helper | admin password dialog (`osascript`)       | polkit password dialog (`pkexec`)                             |
-| Package               | zip of `Warren.app`                     | `.deb`                                                        |
+| OpenVPN               | our build, inside the app                 | the system package, version 2.6 or newer, with DCO turned off |
+| Install of the helper | admin password dialog (`osascript`) at the first connect | the package: `/usr/libexec/warren/`, units in `/usr/lib/systemd/system/` (`packaging/linux/`) |
+| Package               | zip of `Warren.app`                     | `.deb` and `.rpm`, built on Ubuntu 24.04 (glibc 2.39); the helper is a static musl program |
 | Tray icon             | black template icon                       | white icon (`icons/tray-linux.png`), for the dark GNOME top bar |
 
 Notes:
@@ -242,27 +254,45 @@ Notes:
 - **The theme on Linux.** Tauri only sets the GTK "prefer dark" flag. WebKitGTK also takes a GTK
   theme whose name ends in `-dark` (such as `Yaru-dark`) as dark. So for light mode, the window
   process uses the light variant of the system theme. This changes the window process only.
-- **No DCO.** OpenVPN 2.7 on Linux can use the kernel's OpenVPN driver (DCO). When such an OpenVPN
-  process is killed, its interface and routes stay behind. The helper starts OpenVPN with
-  `--disable-dco`, so the interface goes away with the process, as on macOS. Company profiles use
-  AES-128-CBC, which DCO does not support.
+- **No DCO.** OpenVPN 2.6 and newer on Linux can use the kernel's OpenVPN driver (DCO). When such
+  an OpenVPN process is killed, its interface and routes stay behind. The helper starts OpenVPN
+  with `--disable-dco`, so the interface goes away with the process, as on macOS. Company profiles
+  use AES-128-CBC, which DCO does not support.
+- **OpenVPN 2.6 and 2.7.** OpenVPN 2.7 has its own DNS script, which would change the DNS of the
+  whole system, so the helper turns it off with `--dns-updown disable`. OpenVPN 2.6 (Ubuntu 24.04,
+  Debian 13, Fedora 43) has no such script and does not know the setting, so it does not get it.
+- **systemd-resolved is a must.** Company names work only when programs ask systemd-resolved, that
+  is, when `/etc/resolv.conf` names its stub (`127.0.0.53`). Ubuntu and Fedora do this from the
+  start. Debian, Arch and openSUSE do not. The install command and the helper check it, and they
+  stop with the commands that turn it on. They do not turn it on by themselves, because that
+  changes how the whole system finds names. When systemd-resolved does not take the DNS rule of a
+  tunnel, the helper stops the tunnel and shows why, so "Connected" always means that company
+  names work.
 - **Fonts in the Expo page.** React Native Web's own font list starts with Mac and Windows fonts, so
   Linux fell back to Nimbus Sans, and labels sat too high in their buttons. The Expo text styles
   use `uiFont` (`apps/expo/src/common/styles.ts`), which starts with `system-ui`: San Francisco on
   macOS, the GNOME font on Linux. The theme icon is drawn (`ThemeIcon.tsx`), because the "◐"
   character came from a fallback font on Linux and was cut in half.
 - **Tray icon on GNOME.** GNOME shows tray icons only with the AppIndicator extension. Ubuntu has it
-  on by default. On other GNOME systems, install "AppIndicator and KStatusNotifierItem Support".
+  on by default. On Fedora, the `.rpm` brings the extension when GNOME is installed, and the
+  install command turns it on (the user logs out and in once). On other GNOME systems, install
+  "AppIndicator and KStatusNotifierItem Support".
+- **Silverblue and Bazzite.** The install command adds the `.rpm` with `rpm-ostree install
+  --apply-live`, so the first install works at once. An update replaces the package in the next
+  system image and needs a restart. This path was not checked on a real system.
+- **Removal.** `sudo apt remove warren` or `sudo dnf remove warren` stops the helper and removes it.
+  `sudo apt purge warren` also deletes the saved profiles (they have private keys) in
+  `/var/lib/warren`.
 
 Build, install and check (Linux):
 
 ```
 sudo apt install libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev \
-  libayatana-appindicator3-dev librsvg2-dev openvpn
+  libayatana-appindicator3-dev librsvg2-dev musl-tools openvpn
+rustup target add x86_64-unknown-linux-musl   # the helper is a static program
 vp install
-vp run app:build                        # the .deb is in apps/desktop/src-tauri/target/release/bundle/deb/
-vp run app:package                      # copies the .deb to dist/ for vp run app:publish
-sudo bash scripts/install_vpn_helper_linux.sh    # only for checks without the package
+vp run app:build                        # the .deb and .rpm are in apps/desktop/src-tauri/target/release/bundle/
+sudo bash scripts/install_vpn_helper_linux.sh    # only for checks of a helper you built, without the package
 python3 scripts/check_app.py            # needs the build: vp run app:build
 python3 scripts/check_vpn_app.py --profile NAME FILE.ovpn DOMAIN TEST_HOST --profile ...
 sudo python3 scripts/check_vpn_helper.py --profile NAME FILE.ovpn DOMAIN TEST_HOST [--profile ...]
