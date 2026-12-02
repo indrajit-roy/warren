@@ -7,10 +7,10 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Write},
     net::{Ipv4Addr, Shutdown},
     os::unix::net::UnixStream,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command as Process, Stdio},
     sync::{
         Mutex,
@@ -43,6 +43,7 @@ pub struct Vpn {
     error: Mutex<Option<String>>,
     overrides: Mutex<HashMap<String, ProfileOverrides>>,
     /// True while the install of the helper runs, so a second click does not start a second one.
+    #[cfg(target_os = "macos")]
     installing: AtomicBool,
     /// True while the download of the profiles of a link runs.
     importing: AtomicBool,
@@ -300,6 +301,15 @@ fn read_events(app: AppHandle, link: UnixStream, link_number: u64) {
     }
 }
 
+/// The error when the helper's socket is missing. On macOS the app installs the helper at the
+/// first import. On Linux the package enables the socket. On Fedora Silverblue it comes after a
+/// restart.
+#[cfg(target_os = "macos")]
+const HELPER_MISSING: &str = "The VPN is not set up. Import a profile in the window to set it up.";
+#[cfg(target_os = "linux")]
+const HELPER_MISSING: &str = "The VPN helper does not run. Restart the computer, or run: \
+    sudo systemctl enable --now warren-vpnd.socket";
+
 /// Sends one request to the helper. It opens the link first if it is closed.
 fn send(app: &AppHandle, request: &Request) {
     let vpn = app.state::<Vpn>();
@@ -312,10 +322,7 @@ fn send(app: &AppHandle, request: &Request) {
             UnixStream::connect(SOCKET_PATH).and_then(|stream| Ok((stream.try_clone()?, stream)));
         let Ok((for_reading, stream)) = opened else {
             drop(link);
-            return show_error(
-                app,
-                "The VPN is not set up. Import a profile in the window to set it up.".to_owned(),
-            );
+            return show_error(app, HELPER_MISSING.to_owned());
         };
         let link_number = vpn.link_number.fetch_add(1, Ordering::Relaxed) + 1;
         let handle = app.clone();
@@ -336,97 +343,75 @@ fn send(app: &AppHandle, request: &Request) {
     }
 }
 
+/// The helper install of the app. On macOS the app installs its own helper and OpenVPN at the
+/// first use of the VPN. On Linux the package installs the helper (packaging/linux), so the app
+/// installs nothing.
 #[cfg(target_os = "macos")]
-const INSTALLED_HELPER: &str = "/Library/PrivilegedHelperTools/dev.warren.vpnd";
-#[cfg(target_os = "macos")]
-const INSTALLED_OPENVPN: &str = "/Library/Application Support/Warren/bin/openvpn";
-/// On Linux the helper uses the OpenVPN of the system package, so the app ships only the helper.
-#[cfg(target_os = "linux")]
-const INSTALLED_HELPER: &str = "/usr/local/libexec/warren-vpnd";
-
-/// True when the two files exist and have the same content.
-fn same_content(first: &Path, second: &Path) -> bool {
-    let (Ok(mut first), Ok(mut second)) = (fs::File::open(first), fs::File::open(second)) else {
-        return false;
+mod install {
+    use std::{
+        fs,
+        io::Read,
+        net::Shutdown,
+        path::{Path, PathBuf},
+        process::Command as Process,
+        sync::atomic::Ordering,
     };
-    let same_length = matches!(
-        (first.metadata(), second.metadata()),
-        (Ok(first), Ok(second)) if first.len() == second.len()
-    );
-    let (mut first_part, mut second_part) = ([0; 64 * 1024], [0; 64 * 1024]);
-    same_length
-        && loop {
-            match (first.read(&mut first_part), second.read(&mut second_part)) {
-                (Ok(0), Ok(0)) => break true,
-                (Ok(length), Ok(other)) if length == other => {
-                    if first_part[..length] != second_part[..length] {
-                        break false;
+
+    use tauri::{AppHandle, Manager};
+    use vpn_helper::protocol::SOCKET_PATH;
+
+    use super::{Vpn, show_error};
+
+    const INSTALLED_HELPER: &str = "/Library/PrivilegedHelperTools/dev.warren.vpnd";
+    const INSTALLED_OPENVPN: &str = "/Library/Application Support/Warren/bin/openvpn";
+
+    /// True when the two files exist and have the same content.
+    pub(super) fn same_content(first: &Path, second: &Path) -> bool {
+        let (Ok(mut first), Ok(mut second)) = (fs::File::open(first), fs::File::open(second))
+        else {
+            return false;
+        };
+        let same_length = matches!(
+            (first.metadata(), second.metadata()),
+            (Ok(first), Ok(second)) if first.len() == second.len()
+        );
+        let (mut first_part, mut second_part) = ([0; 64 * 1024], [0; 64 * 1024]);
+        same_length
+            && loop {
+                match (first.read(&mut first_part), second.read(&mut second_part)) {
+                    (Ok(0), Ok(0)) => break true,
+                    (Ok(length), Ok(other)) if length == other => {
+                        if first_part[..length] != second_part[..length] {
+                            break false;
+                        }
                     }
+                    _ => break false,
                 }
-                _ => break false,
             }
-        }
-}
-
-/// Gives the folder in the app bundle that has the helper, OpenVPN and the install script.
-/// It gives `None` for a run with no bundle (a developer run), and then nothing is installed.
-fn bundled_vpn_parts(app: &AppHandle) -> Option<PathBuf> {
-    let parts = app.path().resource_dir().ok()?.join("vpn");
-    parts
-        .join("install_vpn_helper.sh")
-        .is_file()
-        .then_some(parts)
-}
-
-/// True when the installed helper (and on macOS, OpenVPN) are the ones that this app version ships.
-fn helper_is_current(parts: &Path) -> bool {
-    let helper_is_current = Path::new(SOCKET_PATH).exists()
-        && same_content(&parts.join("warren-vpnd"), Path::new(INSTALLED_HELPER));
-    #[cfg(target_os = "macos")]
-    let helper_is_current =
-        helper_is_current && same_content(&parts.join("openvpn"), Path::new(INSTALLED_OPENVPN));
-    helper_is_current
-}
-
-/// Installs the helper from the app package. polkit shows its admin password dialog for this.
-/// The package puts the script in a folder that only root can change.
-#[cfg(target_os = "linux")]
-fn install_helper(parts: &Path) -> Result<(), String> {
-    let output = Process::new("/usr/bin/pkexec")
-        .arg("/bin/bash")
-        .arg(parts.join("install_vpn_helper.sh"))
-        .output()
-        .map_err(|error| format!("Could not start the install of the VPN helper: {error}"))?;
-    // pkexec ends with 126 when the user closes the dialog, and with 127 when it cannot get
-    // permission. Other codes come from the script.
-    match output.status.code() {
-        Some(0) => Ok(()),
-        Some(126) => {
-            Err("The VPN helper was not installed: you closed the password dialog.".to_owned())
-        }
-        _ => {
-            // The script writes its own reasons to standard output. pkexec and the commands that
-            // the script runs write to standard error.
-            let outputs =
-                [&output.stdout, &output.stderr].map(|bytes| String::from_utf8_lossy(bytes));
-            let reason = outputs
-                .iter()
-                .find_map(|text| text.lines().rev().find(|line| !line.trim().is_empty()))
-                .unwrap_or("no reason given");
-            Err(format!(
-                "The VPN helper was not installed: {}",
-                reason.trim()
-            ))
-        }
     }
-}
 
-/// Installs the helper from the app bundle. macOS shows its admin password dialog for this.
-#[cfg(target_os = "macos")]
-fn install_helper(parts: &Path) -> Result<(), String> {
-    // shortcut: root runs a script from the app bundle, which the user can change; replace with the
-    // system's helper registration when the app has an Apple developer signature.
-    let output = Process::new("/usr/bin/osascript")
+    /// Gives the folder in the app bundle that has the helper, OpenVPN and the install script.
+    /// It gives `None` for a run with no bundle (a developer run), and then nothing is installed.
+    fn bundled_vpn_parts(app: &AppHandle) -> Option<PathBuf> {
+        let parts = app.path().resource_dir().ok()?.join("vpn");
+        parts
+            .join("install_vpn_helper.sh")
+            .is_file()
+            .then_some(parts)
+    }
+
+    /// True when the installed helper and OpenVPN are the ones that this app version ships.
+    fn helper_is_current(parts: &Path) -> bool {
+        Path::new(SOCKET_PATH).exists()
+            && same_content(&parts.join("warren-vpnd"), Path::new(INSTALLED_HELPER))
+            && same_content(&parts.join("openvpn"), Path::new(INSTALLED_OPENVPN))
+    }
+
+    /// Installs the helper from the app bundle. macOS shows its admin password dialog for this.
+    fn install_helper(parts: &Path) -> Result<(), String> {
+        // shortcut: root runs a script from the app bundle, which the user can change; replace with the
+        // system's helper registration when the app has an Apple developer signature.
+        let output = Process::new("/usr/bin/osascript")
         .args([
             "-e",
             "on run arguments",
@@ -438,44 +423,53 @@ fn install_helper(parts: &Path) -> Result<(), String> {
         .arg(parts.join("install_vpn_helper.sh"))
         .output()
         .map_err(|error| format!("Could not start the install of the VPN helper: {error}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let reason = String::from_utf8_lossy(&output.stderr);
-        Err(format!(
-            "The VPN helper was not installed: {}",
-            reason.lines().last().unwrap_or("no reason given").trim()
-        ))
+        if output.status.success() {
+            Ok(())
+        } else {
+            let reason = String::from_utf8_lossy(&output.stderr);
+            Err(format!(
+                "The VPN helper was not installed: {}",
+                reason.lines().last().unwrap_or("no reason given").trim()
+            ))
+        }
+    }
+
+    /// Runs a VPN action that needs the helper. It first installs the helper when it is missing or
+    /// from an older app version. The install waits for the user, so it runs off the main thread.
+    pub(super) fn with_helper(app: &AppHandle, action: impl FnOnce(&AppHandle) + Send + 'static) {
+        let Some(parts) = bundled_vpn_parts(app).filter(|parts| !helper_is_current(parts)) else {
+            return action(app);
+        };
+        if app.state::<Vpn>().installing.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let installed = install_helper(&parts);
+            let vpn = app.state::<Vpn>();
+            vpn.installing.store(false, Ordering::Relaxed);
+            match installed {
+                Ok(()) => {
+                    // The old helper is gone, and a link to it is dead.
+                    if let Some(link) = vpn.link.lock().unwrap().take() {
+                        let _ = link.shutdown(Shutdown::Both);
+                    }
+                    *vpn.error.lock().unwrap() = None;
+                    action(&app);
+                }
+                Err(problem) => show_error(&app, problem),
+            }
+        });
     }
 }
 
-/// Runs a VPN action that needs the helper. It first installs the helper when it is missing or
-/// from an older app version. The install waits for the user, so it runs off the main thread.
+/// Runs a VPN action that needs the helper. On Linux the package installed the helper.
+#[cfg(target_os = "linux")]
 fn with_helper(app: &AppHandle, action: impl FnOnce(&AppHandle) + Send + 'static) {
-    let Some(parts) = bundled_vpn_parts(app).filter(|parts| !helper_is_current(parts)) else {
-        return action(app);
-    };
-    if app.state::<Vpn>().installing.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let installed = install_helper(&parts);
-        let vpn = app.state::<Vpn>();
-        vpn.installing.store(false, Ordering::Relaxed);
-        match installed {
-            Ok(()) => {
-                // The old helper is gone, and a link to it is dead.
-                if let Some(link) = vpn.link.lock().unwrap().take() {
-                    let _ = link.shutdown(Shutdown::Both);
-                }
-                *vpn.error.lock().unwrap() = None;
-                action(&app);
-            }
-            Err(problem) => show_error(&app, problem),
-        }
-    });
+    action(app);
 }
+#[cfg(target_os = "macos")]
+use install::with_helper;
 
 /// Asks the helper for the current state. The answer arrives as an event.
 pub fn refresh(app: &AppHandle) {
@@ -750,8 +744,10 @@ mod tests {
             .collect()
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn same_content_is_true_only_for_equal_files() {
+        use super::install::same_content;
         let dir = std::env::temp_dir().join(format!("warren-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let file = |name: &str, content: &[u8]| {

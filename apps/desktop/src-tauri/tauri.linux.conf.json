@@ -1,6 +1,6 @@
 {
   "bundle": {
-    "targets": ["deb"],
+    "targets": ["deb", "rpm"],
     "icon": [
       "icons/128x128.png",
       "icons/16x16.png",
@@ -13,16 +13,31 @@
       "icons/512x512.png"
     ],
     "resources": {
-      "../../../scripts/install_vpn_helper_linux.sh": "vpn/install_vpn_helper.sh"
+      "../../../vpn-helper/target/release/warren-vpnd": null
     },
     "linux": {
       "deb": {
-        "depends": [
-          "openvpn (>= 2.7)",
-          "systemd-resolved",
-          "curl",
-          "pkexec"
-        ]
+        "depends": ["openvpn (>= 2.6)", "systemd-resolved", "curl", "iproute2", "procps"],
+        "files": {
+          "/usr/libexec/warren/warren-vpnd": "../../../vpn-helper/target/x86_64-unknown-linux-musl/release/warren-vpnd",
+          "/usr/lib/systemd/system/warren-vpnd.socket": "../../../packaging/linux/warren-vpnd.socket",
+          "/usr/lib/systemd/system/warren-vpnd.service": "../../../packaging/linux/warren-vpnd.service"
+        },
+        "postInstallScript": "../../../packaging/linux/postinst.sh",
+        "preRemoveScript": "../../../packaging/linux/prerm.sh",
+        "postRemoveScript": "../../../packaging/linux/postrm.sh"
+      },
+      "rpm": {
+        "depends": ["openvpn", "systemd-resolved", "curl", "iproute", "procps-ng"],
+        "recommends": ["(gnome-shell-extension-appindicator if gnome-shell)"],
+        "files": {
+          "/usr/libexec/warren/warren-vpnd": "../../../vpn-helper/target/x86_64-unknown-linux-musl/release/warren-vpnd",
+          "/usr/lib/systemd/system/warren-vpnd.socket": "../../../packaging/linux/warren-vpnd.socket",
+          "/usr/lib/systemd/system/warren-vpnd.service": "../../../packaging/linux/warren-vpnd.service"
+        },
+        "postInstallScript": "../../../packaging/linux/postinst.sh",
+        "preRemoveScript": "../../../packaging/linux/prerm.sh",
+        "postRemoveScript": "../../../packaging/linux/postrm.sh"
       }
     }
   }

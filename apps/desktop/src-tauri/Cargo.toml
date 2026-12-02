@@ -1,6 +1,6 @@
 [package]
 name = "warren"
-version = "0.2.0"
+version = "0.2.1"
 description = "Warren MVP: a tray app with an on-demand main window"
 edition = "2024"
 rust-version = "1.90"
