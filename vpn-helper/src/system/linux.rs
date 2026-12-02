@@ -21,16 +21,14 @@ use vpn_helper::{
 
 use super::last_error_line;
 
-/// OpenVPN from the system package. It must be version 2.7 or newer for `--dns-updown`.
+/// OpenVPN from the system package, version 2.6 or newer.
 pub const OPENVPN: &str = "/usr/sbin/openvpn";
 pub const PROFILE_DIR: &str = "/var/lib/warren/profiles";
 pub const RUN_DIR: &str = "/run/warren-vpn";
 pub const LOG_DIR: &str = "/var/log/warren-vpn";
-/// Settings that OpenVPN gets on this system only.
-/// OpenVPN 2.7 on Linux can use the kernel's OpenVPN driver (DCO). When such an OpenVPN process is
-/// killed, its interface and routes stay behind. A plain `tun` interface goes away with the process,
-/// as on macOS. DCO also needs AEAD ciphers, and company profiles use AES-128-CBC.
-pub const OPENVPN_SYSTEM_ARGS: &[&str] = &["--disable-dco"];
+/// The `nameserver` lines of `/etc/resolv.conf` that send names to systemd-resolved: its stub
+/// (127.0.0.53) and its proxy (127.0.0.54).
+const RESOLVED_STUBS: [&str; 2] = ["127.0.0.53", "127.0.0.54"];
 const RESOLVECTL: &str = "/usr/bin/resolvectl";
 const LOGINCTL: &str = "/usr/bin/loginctl";
 const IP: &str = "/usr/sbin/ip";
@@ -74,6 +72,69 @@ pub fn peer_user(stream: &UnixStream) -> Option<u32> {
         )
     };
     (result == 0).then_some(credentials.uid)
+}
+
+/// Gives the version of the system OpenVPN as (major, minor), from the first line of
+/// `openvpn --version`, for example "OpenVPN 2.6.19 x86_64-pc-linux-gnu ...". None when it is not
+/// known.
+fn openvpn_version() -> Option<(u32, u32)> {
+    let output = Command::new(OPENVPN).arg("--version").output().ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let version = text.split_whitespace().nth(1)?;
+    let mut parts = version.split(|letter: char| !letter.is_ascii_digit());
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// Gives the settings that OpenVPN gets on this system only.
+///
+/// - `--disable-dco`: OpenVPN 2.6 and newer on Linux can use the kernel's OpenVPN driver (DCO).
+///   When such an OpenVPN process is killed, its interface and routes stay behind. A plain `tun`
+///   interface goes away with the process, as on macOS. DCO also needs AEAD ciphers, and company
+///   profiles use AES-128-CBC.
+/// - `--dns-updown disable`: OpenVPN 2.7 has its own DNS script, which would change the DNS of the
+///   whole system. The helper owns DNS. OpenVPN 2.6 has no such script, and it stops at a setting
+///   that it does not know, so 2.6 does not get it. When the version is not known, OpenVPN gets the
+///   setting: an unknown setting stops OpenVPN with a clear log line, but a DNS script that runs
+///   would break the DNS rules with no sign.
+///
+/// Example: with OpenVPN 2.6.19 it gives `Ok(["--disable-dco"])`.
+pub fn openvpn_system_args() -> Result<Vec<&'static str>, String> {
+    let version = openvpn_version();
+    if let Some((major, minor)) = version.filter(|version| *version < (2, 6)) {
+        return Err(format!(
+            "OpenVPN {major}.{minor} is too old. Warren needs OpenVPN 2.6 or newer"
+        ));
+    }
+    let mut arguments = vec!["--disable-dco"];
+    if version.is_none_or(|version| version >= (2, 7)) {
+        arguments.extend(["--dns-updown", "disable"]);
+    }
+    Ok(arguments)
+}
+
+/// Checks that programs ask systemd-resolved for names. Only then do the per-tunnel DNS rules
+/// change where company names go. systemd-resolved can run while `/etc/resolv.conf` still sends
+/// names to another server (Debian, Arch and openSUSE do this by default), and then the rules
+/// have no effect and company names fail with no error.
+pub fn check_dns_ready() -> Result<(), String> {
+    let resolv_conf = fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
+    let uses_resolved = resolv_conf.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next() == Some("nameserver")
+            && words
+                .next()
+                .is_some_and(|server| RESOLVED_STUBS.contains(&server))
+    });
+    if uses_resolved {
+        Ok(())
+    } else {
+        Err(
+            "company names need systemd-resolved, but /etc/resolv.conf does not use it. Run: \
+             sudo systemctl enable --now systemd-resolved && \
+             sudo ln -sf ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf"
+                .to_owned(),
+        )
+    }
 }
 
 /// Runs `loginctl` and gives its output with no space at the ends.
@@ -123,9 +184,16 @@ pub fn remove_dns_rule(_profile: &str, device: &str) {
 /// The `~` makes each domain a routing-only domain: it picks the server, and it is not added to
 /// short names. `default-route false` keeps all other names away from this server.
 /// With no server or no domain there is nothing to rule, so it removes the rule.
-pub fn set_dns_rule(profile: &str, device: &str, servers: &[Ipv4Addr], domains: &[String]) {
+/// An error means that company names do not go to the company server.
+pub fn set_dns_rule(
+    profile: &str,
+    device: &str,
+    servers: &[Ipv4Addr],
+    domains: &[String],
+) -> Result<(), String> {
     if device.is_empty() || servers.is_empty() || domains.is_empty() {
-        return remove_dns_rule(profile, device);
+        remove_dns_rule(profile, device);
+        return Ok(());
     }
     let with_device = |command: &str, values: Vec<String>| {
         let mut arguments = vec![command.to_owned(), device.to_owned()];
@@ -141,11 +209,11 @@ pub fn set_dns_rule(profile: &str, device: &str, servers: &[Ipv4Addr], domains: 
         with_device("default-route", vec!["false".to_owned()]),
     ];
     for step in steps {
-        if let Err(error) = resolvectl(&step) {
-            eprintln!("could not set the DNS rule of {profile} on {device}: {error}");
-            return;
-        }
+        resolvectl(&step).map_err(|error| {
+            format!("systemd-resolved did not take the DNS rule of {profile} on {device}: {error}")
+        })?;
     }
+    Ok(())
 }
 
 /// systemd-resolved keeps DNS settings on the interface, and the interface goes away with its

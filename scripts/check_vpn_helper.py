@@ -26,7 +26,8 @@ IS_ROOT = os.geteuid() == 0
 IS_LINUX = sys.platform.startswith("linux")
 if IS_LINUX:
     SOCKET_PATH = "/run/warren-vpn.sock"
-    HELPER_PATTERN = "libexec/warren-vpnd$"
+    # The package puts the helper in /usr/libexec/warren/, the developer script in /usr/local/libexec/.
+    HELPER_PATTERN = "libexec/(warren/)?warren-vpnd$"
     # The system OpenVPN can also run for other VPNs, so match the folder of our profiles.
     OPENVPN_PATTERN = "openvpn --config /var/lib/warren/profiles/"
     TUNNEL_PREFIX = "tun"

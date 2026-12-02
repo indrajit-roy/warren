@@ -23,8 +23,16 @@ pub const OPENVPN: &str = "/Library/Application Support/Warren/bin/openvpn";
 pub const PROFILE_DIR: &str = "/Library/Application Support/Warren/profiles";
 pub const RUN_DIR: &str = "/var/run/warren-vpn";
 pub const LOG_DIR: &str = "/var/log/warren-vpn";
-/// Settings that OpenVPN gets on this system only.
-pub const OPENVPN_SYSTEM_ARGS: &[&str] = &[];
+/// Gives the settings that OpenVPN gets on this system only. The app ships OpenVPN 2.7, which has
+/// its own DNS script. The helper owns DNS, so the script is off.
+pub fn openvpn_system_args() -> Result<Vec<&'static str>, String> {
+    Ok(vec!["--dns-updown", "disable"])
+}
+
+/// macOS sends names to the per-profile DNS rules with no setup, so there is nothing to check.
+pub fn check_dns_ready() -> Result<(), String> {
+    Ok(())
+}
 const DNS_KEY_PREFIX: &str = "State:/Network/Service/warren-";
 
 /// Gives the socket that launchd made for the helper.
@@ -85,9 +93,16 @@ pub fn remove_dns_rule(profile: &str, _device: &str) {
 
 /// Makes the rule "names that end in one of `domains` go to `servers`" for a profile.
 /// With no server or no domain there is nothing to rule, so it removes the rule.
-pub fn set_dns_rule(profile: &str, device: &str, servers: &[Ipv4Addr], domains: &[String]) {
+/// A failure is only logged, so it always gives `Ok`.
+pub fn set_dns_rule(
+    profile: &str,
+    device: &str,
+    servers: &[Ipv4Addr],
+    domains: &[String],
+) -> Result<(), String> {
     if servers.is_empty() || domains.is_empty() {
-        return remove_dns_rule(profile, device);
+        remove_dns_rule(profile, device);
+        return Ok(());
     }
     let servers: Vec<String> = servers.iter().map(Ipv4Addr::to_string).collect();
     let commands = format!(
@@ -98,6 +113,7 @@ pub fn set_dns_rule(profile: &str, device: &str, servers: &[Ipv4Addr], domains: 
     if let Err(error) = run_scutil(&commands) {
         eprintln!("could not set the DNS rule of {profile}: {error}");
     }
+    Ok(())
 }
 
 /// Removes each DNS rule that a helper made, also one that an earlier helper left.

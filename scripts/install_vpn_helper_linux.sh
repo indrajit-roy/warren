@@ -1,24 +1,23 @@
 #!/bin/bash
-# Installs the VPN root helper on Linux and registers it with systemd. It must run as root.
-# The app runs it from its package (with pkexec) at the first use of the VPN. To run it by hand,
-# build the helper first: cargo build --release --manifest-path vpn-helper/Cargo.toml
-# Needs: systemd, systemd-resolved, and OpenVPN 2.7 or newer from the system package.
+# Installs a helper that you built yourself on Linux, for checks without the package. It must run
+# as root. The .deb and .rpm install their own helper (packaging/linux); the units that this
+# script writes to /etc/systemd/system come before those of the package, until the package is
+# installed or updated again (its setup removes them).
+# Build the helper first: cargo build --release --manifest-path vpn-helper/Cargo.toml
+# Needs: systemd, systemd-resolved, and OpenVPN 2.6 or newer from the system package.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
-if [ -f "$HERE/warren-vpnd" ]; then
-  # Inside the app package, the helper is next to this script.
-  HELPER_SOURCE="$HERE/warren-vpnd"
-else
-  HELPER_SOURCE="$HERE/../vpn-helper/target/release/warren-vpnd"
-fi
+# scripts/build.sh builds a static helper on Linux; a plain cargo build makes the other one.
+HELPER_SOURCE="$HERE/../vpn-helper/target/x86_64-unknown-linux-musl/release/warren-vpnd"
+[ -f "$HELPER_SOURCE" ] || HELPER_SOURCE="$HERE/../vpn-helper/target/release/warren-vpnd"
 [ -f "$HELPER_SOURCE" ] || { echo "no helper at $HELPER_SOURCE; build it first"; exit 1; }
 
-# The helper runs this OpenVPN. It needs version 2.7 for --dns-updown.
+# The helper runs this OpenVPN.
 OPENVPN=/usr/sbin/openvpn
-[ -x "$OPENVPN" ] || { echo "OpenVPN is not installed. Install it: sudo apt install openvpn"; exit 1; }
+[ -x "$OPENVPN" ] || { echo "OpenVPN is not installed. Install the openvpn package of your system"; exit 1; }
 OPENVPN_VERSION="$("$OPENVPN" --version | head -1 | cut -d' ' -f2)"
-[ "$(printf '%s\n2.7\n' "$OPENVPN_VERSION" | sort -V | head -1)" = "2.7" ] \
-  || { echo "OpenVPN $OPENVPN_VERSION is too old. Warren needs 2.7 or newer"; exit 1; }
+[ "$(printf '%s\n2.6\n' "$OPENVPN_VERSION" | sort -V | head -1)" = "2.6" ] \
+  || { echo "OpenVPN $OPENVPN_VERSION is too old. Warren needs 2.6 or newer"; exit 1; }
 # The helper sends split DNS rules to systemd-resolved.
 systemctl is-active --quiet systemd-resolved \
   || { echo "systemd-resolved does not run. Warren needs it for company names"; exit 1; }

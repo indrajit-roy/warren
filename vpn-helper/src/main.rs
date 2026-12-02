@@ -31,8 +31,8 @@ use std::{
 mod system;
 
 use system::{
-    LOG_DIR, OPENVPN, OPENVPN_SYSTEM_ARGS, PROFILE_DIR, RUN_DIR, add_route, console_user, listener,
-    peer_user, remove_all_dns_rules, remove_dns_rule, set_dns_rule,
+    LOG_DIR, OPENVPN, PROFILE_DIR, RUN_DIR, add_route, check_dns_ready, console_user, listener,
+    openvpn_system_args, peer_user, remove_all_dns_rules, remove_dns_rule, set_dns_rule,
 };
 use vpn_helper::{
     net::{TAILSCALE_RANGE, overlaps, parse_device, parse_domain},
@@ -60,6 +60,9 @@ struct Tunnel {
     dns_servers: Vec<Ipv4Addr>,
     routes_added: Vec<Route>,
     skipped_routes: Vec<String>,
+    /// Why the helper stopped the tunnel itself. It is the failure reason in place of the last
+    /// line of the OpenVPN log.
+    failure: Option<String>,
 }
 
 struct Helper {
@@ -247,6 +250,8 @@ impl Helper {
             return Err(format!("there is no profile named {id}"));
         }
         check_owned_by_root(OPENVPN)?;
+        check_dns_ready()?;
+        let system_args = openvpn_system_args()?;
 
         let mut tunnels = self.tunnels.lock().unwrap();
         if let Some(tunnel) = tunnels
@@ -255,7 +260,7 @@ impl Helper {
         {
             tunnel.domains = domains;
             if tunnel.status == Status::Connected {
-                set_dns_rule(&id, &tunnel.device, &tunnel.dns_servers, &tunnel.domains);
+                set_dns_rule(&id, &tunnel.device, &tunnel.dns_servers, &tunnel.domains)?;
             }
             return Ok(());
         }
@@ -270,11 +275,10 @@ impl Helper {
             // The helper owns DNS and routes. OpenVPN must not change them, and it must never
             // send all traffic through the tunnel.
             .args(["--pull-filter", "ignore", "redirect-gateway"])
-            .args(["--dns-updown", "disable"])
             .args(["--route-noexec", "--script-security", "2"])
             .arg("--route-up")
             .arg(format!("{} hook", hook.display()))
-            .args(OPENVPN_SYSTEM_ARGS)
+            .args(system_args)
             .args(["--setenv", "CP_PROFILE", &id])
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(io_error)?)
@@ -293,6 +297,7 @@ impl Helper {
                 dns_servers: Vec::new(),
                 routes_added: Vec::new(),
                 skipped_routes: Vec::new(),
+                failure: None,
             },
         );
         drop(tunnels);
@@ -319,7 +324,7 @@ impl Helper {
                 tunnels.remove(&id);
             } else if let Some(tunnel) = tunnels.get_mut(&id) {
                 tunnel.status = Status::Failed {
-                    reason: last_log_line(&id),
+                    reason: tunnel.failure.take().unwrap_or_else(|| last_log_line(&id)),
                 };
                 tunnel.dns_servers.clear();
             }
@@ -353,7 +358,7 @@ impl Helper {
         if let Some(tunnel) = self.tunnels.lock().unwrap().get_mut(&id) {
             tunnel.domains = domains;
             if tunnel.status == Status::Connected {
-                set_dns_rule(&id, &tunnel.device, &tunnel.dns_servers, &tunnel.domains);
+                set_dns_rule(&id, &tunnel.device, &tunnel.dns_servers, &tunnel.domains)?;
             }
         }
         Ok(())
@@ -407,12 +412,20 @@ impl Helper {
         // A VPN server can also send a public DNS server such as 8.8.8.8. Company names must go
         // to the company server only.
         tunnel.dns_servers = dns.into_iter().filter(Ipv4Addr::is_private).collect();
-        set_dns_rule(
+        let dns_rule = set_dns_rule(
             profile,
             &tunnel.device,
             &tunnel.dns_servers,
             &tunnel.domains,
         );
+        if let Err(reason) = dns_rule {
+            // A tunnel without its DNS rule sends company names to the wrong server. Stop it and
+            // show why, so the user does not see "Connected" while company names fail.
+            // `wait_for_end` sets the failure when OpenVPN is gone.
+            tunnel.failure = Some(reason);
+            unsafe { libc::kill(tunnel.pid as i32, libc::SIGTERM) };
+            return Ok(());
+        }
         tunnel.status = Status::Connected;
         Ok(())
     }
