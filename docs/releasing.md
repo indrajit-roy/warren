@@ -31,7 +31,7 @@ Required GitHub repository configuration:
 
 ## Manual Release Checklist
 
-1. **Bump the version** in `apps/desktop/src-tauri/tauri.conf.json`.
+1. **Bump the version** in `apps/desktop/src-tauri/tauri.conf.json` and `apps/desktop/src-tauri/Cargo.toml`.
 2. **Package macOS** (on an Apple Silicon Mac):
    ```sh
    vp run app:package
