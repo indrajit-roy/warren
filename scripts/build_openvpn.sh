@@ -29,6 +29,7 @@ make -j8 >/dev/null
 mkdir -p "$OUT"
 cp src/openvpn/openvpn "$OUT/openvpn"
 strip "$OUT/openvpn"
+cd "$HERE/.."
 rm -rf "$WORK"
 "$OUT/openvpn" --version | head -2
 # The program must not need a Homebrew library at run time.
