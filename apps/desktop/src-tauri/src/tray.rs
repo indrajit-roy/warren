@@ -333,12 +333,14 @@ pub fn refresh_menu(app: &AppHandle) {
 /// light and dark menu bars, like the system icons. The full app icon would look small there,
 /// because its tile has a margin and the mark sits inside the tile.
 ///
-/// Linux has no template images. The GNOME top bar is dark in light and dark mode, so Linux gets
-/// a white glyph (`icons/tray-linux.png`, made from `icons/tray-linux.svg`).
+/// Linux has no template images, so `linux_panel` picks a white or a black glyph and swaps it
+/// when the desktop turns light or dark.
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let icon = tauri::include_image!("icons/tray.png");
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    let icon = linux_panel::glyph(linux_panel::is_light());
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let icon = tauri::include_image!("icons/tray-linux.png");
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
@@ -350,7 +352,101 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
+    #[cfg(target_os = "linux")]
+    linux_panel::follow(app);
     Ok(())
+}
+
+/// The color of the Linux panel that shows the tray icon.
+///
+/// The desktop's light or dark setting comes from the XDG desktop portal
+/// (`org.freedesktop.appearance` `color-scheme`: 1 is dark, 2 is light). KDE Plasma's panel
+/// follows it. The GNOME top bar is dark in light and dark mode, so GNOME always gets the white
+/// glyph. With no portal, or no preference, the glyph is white, as before.
+#[cfg(target_os = "linux")]
+mod linux_panel {
+    use gtk::{
+        gio::{self, prelude::*},
+        glib::Variant,
+    };
+    use tauri::{AppHandle, image::Image};
+
+    use super::TRAY_ID;
+
+    const PORTAL: &str = "org.freedesktop.portal.Desktop";
+    const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
+    const SETTINGS: &str = "org.freedesktop.portal.Settings";
+    const APPEARANCE: &str = "org.freedesktop.appearance";
+    const PREFER_LIGHT: u32 = 2;
+
+    /// The white glyph for a dark panel, the black one for a light panel.
+    pub fn glyph(light_panel: bool) -> Image<'static> {
+        if light_panel {
+            tauri::include_image!("icons/tray-linux-black.png")
+        } else {
+            tauri::include_image!("icons/tray-linux.png")
+        }
+    }
+
+    /// True when the panel is light. Example: KDE Plasma with the Breeze light theme.
+    pub fn is_light() -> bool {
+        !on_gnome() && read_color_scheme() == Some(PREFER_LIGHT)
+    }
+
+    /// Swaps the glyph each time the desktop turns light or dark. It must run on the main
+    /// thread: the portal's signal arrives on that thread's GLib loop, where the tray lives too.
+    pub fn follow(app: &AppHandle) {
+        if on_gnome() {
+            return;
+        }
+        let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+            return;
+        };
+        let app = app.clone();
+        // The subscription lasts as long as the process. Nothing unsubscribes it.
+        bus.signal_subscribe(
+            Some(PORTAL),
+            Some(SETTINGS),
+            Some("SettingChanged"),
+            Some(PORTAL_PATH),
+            Some(APPEARANCE),
+            gio::DBusSignalFlags::NONE,
+            move |_, _, _, _, _, parameters| {
+                let Some((_, key, value)) = parameters.get::<(String, String, Variant)>() else {
+                    return;
+                };
+                if key == "color-scheme"
+                    && let Some(tray) = app.tray_by_id(TRAY_ID)
+                {
+                    let _ = tray.set_icon(Some(glyph(value.get::<u32>() == Some(PREFER_LIGHT))));
+                }
+            },
+        );
+    }
+
+    fn on_gnome() -> bool {
+        std::env::var("XDG_CURRENT_DESKTOP")
+            .is_ok_and(|desktops| desktops.split(':').any(|desktop| desktop == "GNOME"))
+    }
+
+    /// The portal's `color-scheme`: 0 no preference, 1 dark, 2 light. None without a portal.
+    fn read_color_scheme() -> Option<u32> {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+        let reply = bus
+            .call_sync(
+                Some(PORTAL),
+                PORTAL_PATH,
+                SETTINGS,
+                "ReadOne",
+                Some(&(APPEARANCE, "color-scheme").to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                1000,
+                gio::Cancellable::NONE,
+            )
+            .ok()?;
+        reply.get::<(Variant,)>()?.0.get::<u32>()
+    }
 }
 
 /// Runs the tray process until the user quits. With `open_at_start` it also opens the window.
