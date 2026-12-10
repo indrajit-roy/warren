@@ -1,0 +1,216 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      force_publish:
+        description: "Build and publish the current version even if Release Please did not create a new release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  NODE_VERSION: "26.14.0"
+  PNPM_VERSION: "12.18.0"
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  release-please:
+    runs-on: ubuntu-24.04
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - name: Run Release Please
+        id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  build-macos:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.force_publish == true)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install OpenVPN build dependencies
+        run: brew install openssl@3 lz4 lzo
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/desktop/src-tauri
+            vpn-helper
+
+      - name: Cache bundled OpenVPN build
+        uses: actions/cache@v4
+        with:
+          path: vendor/openvpn
+          key: openvpn-macos-arm64-${{ hashFiles('scripts/build_openvpn.sh', 'scripts/openvpn_notices.sh') }}
+
+      - name: Install dependencies
+        env:
+          npm_config_strict_dep_builds: "false"
+        run: pnpm install --frozen-lockfile --filter "@warren/desktop..." --filter "@warren/expo..."
+
+      - name: Build and package macOS app
+        run: bash scripts/package.sh
+
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/Warren-*-mac-arm64.zip
+          if-no-files-found: error
+
+      - name: Upload OpenVPN notices and sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: openvpn-notices
+          path: |
+            vendor/openvpn/notices.json
+            vendor/openvpn/sources/
+          if-no-files-found: error
+
+  build-linux:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.force_publish == true)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl file git musl-tools pkg-config python3 rsync xz-utils \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-unknown-linux-musl
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/desktop/src-tauri
+            vpn-helper
+
+      - name: Install dependencies
+        env:
+          npm_config_strict_dep_builds: "false"
+        run: pnpm install --frozen-lockfile --filter "@warren/desktop..." --filter "@warren/expo..."
+
+      - name: Build and package Linux deb and rpm
+        run: bash scripts/package.sh
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: |
+            dist/Warren-*-linux-amd64.deb
+            dist/Warren-*-linux-x86_64.rpm
+          if-no-files-found: error
+
+  publish:
+    needs:
+      - release-please
+      - build-macos
+      - build-linux
+    if: needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.force_publish == true)
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: warren-publish
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download macOS package
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-macos
+          path: dist
+
+      - name: Download OpenVPN notices and sources
+        uses: actions/download-artifact@v4
+        with:
+          name: openvpn-notices
+          path: vendor/openvpn
+
+      - name: Download Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-linux
+          path: dist
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install web dependencies
+        env:
+          npm_config_strict_dep_builds: "false"
+        run: pnpm install --frozen-lockfile --filter "@warren/web..."
+
+      - name: Publish packages to R2 and deploy site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash scripts/publish.sh
+
+      - name: Attach packages to GitHub Release
+        if: needs.release-please.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ needs.release-please.outputs.tag_name }}" dist/Warren-* --clobber
