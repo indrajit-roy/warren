@@ -20,7 +20,7 @@ The app icon and tray sources are with the desktop app, in `apps/desktop/src-tau
 | `icon.svg` | App icon, 48 px and larger. |
 | `icon-small.svg` | App icon, 16 to 32 px. Larger opening and thicker ears. |
 | `tray.svg` | macOS menu bar glyph. Black. macOS colours it. |
-| `tray-linux.svg` | Linux top bar glyph. White. |
+| `tray-linux.svg` | Linux top bar glyph. White. The script also makes a black copy for light panels. |
 
 The tray glyph has thicker ears than the mark. Use the tray glyph only below 24 px.
 

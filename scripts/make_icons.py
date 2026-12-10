@@ -5,7 +5,8 @@ Sources (edit these, never the PNG files):
   apps/desktop/src-tauri/icons/icon.svg        app icon, 48 px and larger
   apps/desktop/src-tauri/icons/icon-small.svg  app icon, 16 to 32 px (fewer details)
   apps/desktop/src-tauri/icons/tray.svg        menu bar glyph for macOS (black, template image)
-  apps/desktop/src-tauri/icons/tray-linux.svg  top bar glyph for Linux (white)
+  apps/desktop/src-tauri/icons/tray-linux.svg  top bar glyph for Linux (white, and a black copy
+                                               for light panels)
   brand/mark.svg, brand/logo.svg, brand/logo-white.svg
 
 The download site (apps/web/public) gets copies of logo.svg and tray.svg. The page draws the large
@@ -113,7 +114,12 @@ def main() -> None:
 
     # Tray. macOS shows 18 pt, so 36 px covers a Retina screen.
     render((ICONS / "tray.svg").read_text(), ICONS / "tray.png", 36)
-    render((ICONS / "tray-linux.svg").read_text(), ICONS / "tray-linux.png", 64)
+    linux_glyph = (ICONS / "tray-linux.svg").read_text()
+    render(linux_glyph, ICONS / "tray-linux.png", 64)
+    # The same glyph in black, for light panels such as KDE Plasma's light theme.
+    black = linux_glyph.replace('viewBox="4 4 92 92" fill="#fff"', 'viewBox="4 4 92 92" fill="#000"')
+    assert black != linux_glyph, "tray-linux.svg no longer sets fill on its root"
+    render(black, ICONS / "tray-linux-black.png", 64)
 
     # Expo page (the window build of the installed app).
     app_icon(EXPO / "icon.png", 512)
