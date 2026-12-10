@@ -76,8 +76,6 @@ jobs:
           key: openvpn-macos-arm64-${{ hashFiles('scripts/build_openvpn.sh', 'scripts/openvpn_notices.sh') }}
 
       - name: Install dependencies
-        env:
-          npm_config_strict_dep_builds: "false"
         run: pnpm install --frozen-lockfile --filter "@warren/desktop..." --filter "@warren/expo..."
 
       - name: Build and package macOS app
@@ -139,8 +137,6 @@ jobs:
             vpn-helper
 
       - name: Install dependencies
-        env:
-          npm_config_strict_dep_builds: "false"
         run: pnpm install --frozen-lockfile --filter "@warren/desktop..." --filter "@warren/expo..."
 
       - name: Build and package Linux deb and rpm
@@ -199,8 +195,6 @@ jobs:
           cache: pnpm
 
       - name: Install web dependencies
-        env:
-          npm_config_strict_dep_builds: "false"
         run: pnpm install --frozen-lockfile --filter "@warren/web..."
 
       - name: Publish packages to R2 and deploy site
@@ -210,7 +204,14 @@ jobs:
         run: bash scripts/publish.sh
 
       - name: Attach packages to GitHub Release
-        if: needs.release-please.outputs.release_created == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ needs.release-please.outputs.tag_name }}" dist/Warren-* --clobber
+        run: |
+          TAG="${{ needs.release-please.outputs.tag_name }}"
+          if [ -z "$TAG" ]; then
+            VERSION="$(python3 -c 'import json; print(json.load(open("apps/desktop/src-tauri/tauri.conf.json"))["version"])')"
+            TAG="v$VERSION"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/Warren-* --clobber
+          fi
