@@ -22,7 +22,7 @@ Warren is distributed through [warren.naru.fyi](https://warren.naru.fyi), served
 Merging [Conventional Commits](https://www.conventionalcommits.org/) (`fix:`, `feat:`, `feat!:`) into `main` triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml):
 
 1. **Release Please** opens or updates a release PR that bumps the version in `apps/desktop/src-tauri/tauri.conf.json` and `apps/desktop/src-tauri/Cargo.toml` and updates `CHANGELOG.md`.
-2. Merging that release PR tags the release, creates a GitHub Release, builds the macOS (`macos-15`) and Linux (`ubuntu-24.04`) packages in parallel, publishes them + `latest.json` to Cloudflare R2 (`warren-releases`), deploys `warren.naru.fyi`, and attaches the packages to the GitHub Release.
+2. Merging that release PR tags the release, creates a GitHub Release, builds the macOS (`macos-latest`) and Linux (`ubuntu-24.04`) packages in parallel, publishes them + `latest.json` to Cloudflare R2 (`warren-releases`), deploys `warren.naru.fyi`, and attaches the packages to the GitHub Release.
 3. To re-run a build/publish manually for the current version on `main`, trigger the **Release** workflow via `workflow_dispatch` with `force_publish: true`.
 
 Required GitHub repository configuration:
