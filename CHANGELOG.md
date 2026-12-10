@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/indrajit-roy/warren/compare/v0.2.2...v0.2.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* **docs:** list /download/linux-deb endpoint in releasing guide ([#9](https://github.com/indrajit-roy/warren/issues/9)) ([5cd74a6](https://github.com/indrajit-roy/warren/commit/5cd74a6b1e61a4ce7774f0bb72992122eddb49e2))
+
 ## [0.2.2](https://github.com/indrajit-roy/warren/compare/v0.2.1...v0.2.2) (2026-12-10)
 
 
