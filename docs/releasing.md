@@ -8,7 +8,7 @@ Warren is distributed through [warren.naru.fyi](https://warren.naru.fyi), served
 | :--- | :--- |
 | `/` | Landing page in browsers; returns `apps/web/public/install.sh` when requested by `curl` or `wget`. |
 | `/latest.json` | Latest version metadata per platform (size, SHA-256, open-source notices). |
-| `/download/mac`, `/download/linux`, `/download/linux-rpm` | Redirects to the latest `.zip`, `.deb`, or `.rpm`. Append `.sha256` for the checksum. |
+| `/download/mac`, `/download/linux`, `/download/linux-deb`, `/download/linux-rpm` | Redirects to the latest `.zip`, `.deb`, or `.rpm`. Append `.sha256` for the checksum. |
 | `/releases/<version>/...` | Immutable versioned release artifacts. |
 | `/sources/...` | Bundled OpenVPN and LZO source tarballs and license texts (GPLv2 compliance). |
 
