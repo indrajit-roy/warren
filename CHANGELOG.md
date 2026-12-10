@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.4](https://github.com/indrajit-roy/warren/compare/v0.2.3...v0.2.4) (2026-12-10)
+
+
+### Bug Fixes
+
+* **macos:** restore working directory before deleting OpenVPN temp dir ([#11](https://github.com/indrajit-roy/warren/issues/11)) ([7469ce7](https://github.com/indrajit-roy/warren/commit/7469ce7c15e2d59f36436c76c139c7d7d448ebc8))
+
 ## [0.2.3](https://github.com/indrajit-roy/warren/compare/v0.2.2...v0.2.3) (2026-12-10)
 
 
