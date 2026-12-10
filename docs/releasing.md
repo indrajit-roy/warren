@@ -17,7 +17,19 @@ Warren is distributed through [warren.naru.fyi](https://warren.naru.fyi), served
 - **macOS:** Downloads via `curl` (avoiding the browser quarantine attribute so the currently unsigned `.app` opens without extra prompts), verifies the checksum, stops any running instance, installs to `/Applications`, and launches Warren.
 - **Linux:** Detects the distribution and installs the `.deb` via `apt` (Ubuntu 24.04+, Debian 13), `.rpm` via `dnf` (Fedora 43+), or `.rpm` via `rpm-ostree` (Silverblue, Bazzite). Verifies `systemd-resolved` is active before installing. Also supports `wget -qO- https://warren.naru.fyi | sh`.
 
-## Release Checklist
+## Automated Releases (CI)
+
+Merging [Conventional Commits](https://www.conventionalcommits.org/) (`fix:`, `feat:`, `feat!:`) into `main` triggers [`.github/workflows/release.yml`](../.github/workflows/release.yml):
+
+1. **Release Please** opens or updates a release PR that bumps the version in `apps/desktop/src-tauri/tauri.conf.json` and `apps/desktop/src-tauri/Cargo.toml` and updates `CHANGELOG.md`.
+2. Merging that release PR tags the release, creates a GitHub Release, builds the macOS (`macos-15`) and Linux (`ubuntu-24.04`) packages in parallel, publishes them + `latest.json` to Cloudflare R2 (`warren-releases`), deploys `warren.naru.fyi`, and attaches the packages to the GitHub Release.
+3. To re-run a build/publish manually for the current version on `main`, trigger the **Release** workflow via `workflow_dispatch` with `force_publish: true`.
+
+Required GitHub repository configuration:
+- **Actions secrets:** `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+- **Actions → General → Workflow permissions:** enable *Allow GitHub Actions to create and approve pull requests*.
+
+## Manual Release Checklist
 
 1. **Bump the version** in `apps/desktop/src-tauri/tauri.conf.json`.
 2. **Package macOS** (on an Apple Silicon Mac):
