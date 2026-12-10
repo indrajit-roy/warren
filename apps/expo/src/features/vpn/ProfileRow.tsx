@@ -1,63 +1,44 @@
 import { observer } from "mobx-react-lite";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import Animated from "react-native-reanimated";
-import type { Colors } from "@warren/core/tokens";
-import type { VpnProfile } from "@warren/core/vpn-store";
-import { vpnStore } from "@warren/core/vpn-store";
-import type { SwitchPhase } from "../../common/AsyncSwitch";
-import { AsyncSwitch } from "../../common/AsyncSwitch";
+import Animated, { useAnimatedStyle } from "react-native-reanimated";
+import { vpnStore, type VpnProfile } from "@warren/core/vpn-store";
+import { AsyncSwitch, type SwitchPhase } from "../../common/AsyncSwitch";
 import { Button } from "../../common/Button";
-import { Chevron } from "../../common/Chevron";
 import { Collapsible } from "../../common/Collapsible";
-import { colorFade } from "../../common/motion";
-import { shared } from "../../common/styles";
-import { useColors } from "../../common/theme";
+import { colorFade, turnSpring, useSpring } from "../../common/motion";
+import { shared, uiFont, useColors } from "../../common/theme";
 import { DomainEditor } from "./DomainEditor";
 
 type StatusKind = VpnProfile["status"]["kind"];
-
-const statusLabels: Record<StatusKind, string> = {
-  off: "Off",
-  connecting: "Connecting…",
-  connected: "Connected",
-  failed: "Failed",
+const statusMeta: Record<StatusKind, { label: string; phase: SwitchPhase }> = {
+  off: { label: "Off", phase: "idle" },
+  connecting: { label: "Connecting…", phase: "busy" },
+  connected: { label: "Connected", phase: "idle" },
+  failed: { label: "Failed", phase: "failed" },
 };
 
-const switchPhases: Record<StatusKind, SwitchPhase> = {
-  off: "idle",
-  connecting: "busy",
-  connected: "idle",
-  failed: "failed",
-};
-
-/** Gives the colour of a status. One colour has one meaning in the whole app. */
-function statusColor(kind: StatusKind, colors: Colors): string {
-  const byKind = {
-    off: colors.ink2,
-    connecting: colors.warn,
-    connected: colors.up,
-    failed: colors.down,
-  };
-  return byKind[kind];
-}
-
-/**
- * One profile: a row with the name and the connect switch. Below the name, one line gives the
- * status in its colour, then the DNS servers of a connected profile or the reason of a failure.
- * A press on the row opens the details: the domains (quiet text until "Edit") and removal.
- */
 export const ProfileRow = observer(function ProfileRow({ profile }: { profile: VpnProfile }) {
   const colors = useColors();
   const [isOpen, setIsOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
-  // The grey block shows only with the pointer over the profile. An open profile has no grey.
+  // Grey highlight shows only on pointer hover, not merely because the row is expanded.
   const [isHovered, setIsHovered] = useState(false);
+  const turn = useSpring(isOpen ? 1 : 0, turnSpring);
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${turn.value * 90}deg` }],
+  }));
+
   const { id, status } = profile;
   const isActive = status.kind === "connecting" || status.kind === "connected";
   const enabledDomains = profile.domains.filter((entry) => entry.enabled);
   const offCount = profile.domains.length - enabledDomains.length;
-  const color = statusColor(status.kind, colors);
+  const statusColor = {
+    off: colors.ink2,
+    connecting: colors.warn,
+    connected: colors.up,
+    failed: colors.down,
+  }[status.kind];
   const statusDetail =
     status.kind === "failed"
       ? status.reason
@@ -89,8 +70,8 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
             {id}
           </Text>
           <Text numberOfLines={1} style={[shared.small, { color: colors.ink2 }]}>
-            <Text testID="vpn-status" style={{ color }}>
-              {statusLabels[status.kind]}
+            <Text testID="vpn-status" style={{ color: statusColor }}>
+              {statusMeta[status.kind].label}
             </Text>
             {statusDetail !== undefined && ` · ${statusDetail}`}
           </Text>
@@ -98,12 +79,14 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
         <AsyncSwitch
           label={`${id} VPN`}
           value={isActive}
-          phase={switchPhases[status.kind]}
+          phase={statusMeta[status.kind].phase}
           onColor={colors.upTrack}
           testID="vpn-connect"
           onChange={() => void (isActive ? vpnStore.disconnect(id) : vpnStore.connect(id))}
         />
-        <Chevron isOpen={isOpen} color={colors.ink3} />
+        <Animated.Text style={[styles.chevron, { color: colors.ink3 }, chevronStyle]}>
+          ›
+        </Animated.Text>
       </Pressable>
 
       <Collapsible isOpen={isOpen}>
@@ -122,7 +105,7 @@ export const ProfileRow = observer(function ProfileRow({ profile }: { profile: V
                       { color: enabledDomains.length ? colors.ink : colors.ink2 },
                     ]}
                   >
-                    {enabledDomains.map((entry) => entry.domain).join(", ") ||
+                    {enabledDomains.map((e) => e.domain).join(", ") ||
                       "None. No name uses this VPN."}
                     {offCount > 0 && <Text style={{ color: colors.ink2 }}> · {offCount} off</Text>}
                   </Text>
@@ -178,10 +161,11 @@ const styles = StyleSheet.create({
     minHeight: 58,
     paddingHorizontal: 12,
   },
+  chevron: { ...uiFont, width: 14, textAlign: "center", fontSize: 14 },
   profile: { borderRadius: 12 },
   detail: { gap: 6, paddingHorizontal: 12, paddingBottom: 8 },
   detailLine: { flexDirection: "row", gap: 12 },
-  // Each line of the details is 26 high, so a label is level with the first line of its value.
+  // 26px line height aligns each label with the first line of its value.
   term: { width: 76, lineHeight: 26 },
   valueLine: { minHeight: 26, columnGap: 14 },
   valueText: { lineHeight: 20, paddingVertical: 3 },

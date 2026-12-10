@@ -1,19 +1,10 @@
-//! The parts of the helper that are different on each operating system.
-//!
-//! Each system module gives the same items:
-//!
-//! - `OPENVPN`, `PROFILE_DIR`, `RUN_DIR`, `LOG_DIR`: where the files are.
-//! - `openvpn_system_args()`: settings that OpenVPN gets on this system only.
-//! - `check_dns_ready()`: checks that the system can take per-tunnel DNS rules.
-//! - `listener()`: the socket that the service manager (launchd or systemd) made for the helper.
-//! - `peer_user(stream)`: the user id of the process on the other end of the socket.
-//! - `console_user()`: the user id of the person at the screen.
-//! - `set_dns_rule`, `remove_dns_rule`, `remove_all_dns_rules`: split DNS for one tunnel.
-//!   `set_dns_rule` gives an error when company names will not reach the company server.
-//! - `add_route(route, gateway, device)`: sends one network through a tunnel.
-//!
-//! `device` is the tunnel interface that OpenVPN made, for example `utun5` or `tun0`. macOS keys
-//! its DNS rule by profile and does not use it. Linux keys DNS settings by interface.
+//! The parts that differ per system. `device` is the tunnel interface (`utun5`, `tun0`): Linux keys DNS
+//! settings by it, macOS by profile. A `set_dns_rule` error means company names miss the company server.
+
+use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+use std::{fs, process::Command};
+
+use vpn_helper::protocol::SOCKET_PATH;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -28,12 +19,19 @@ pub use macos::*;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("the VPN helper supports macOS and Linux only");
 
-/// Gives the text after the last line break of a command's error output, as a short reason.
-fn last_error_line(stderr: &[u8], fallback: &str) -> String {
-    String::from_utf8_lossy(stderr)
-        .lines()
-        .last()
-        .unwrap_or(fallback)
-        .trim()
-        .to_owned()
+/// For a test run by hand. All users may open the socket; `peer_user` decides who may use it.
+fn bind_socket() -> std::io::Result<UnixListener> {
+    let _ = fs::remove_file(SOCKET_PATH);
+    let listener = UnixListener::bind(SOCKET_PATH)?;
+    fs::set_permissions(SOCKET_PATH, fs::Permissions::from_mode(0o666))?;
+    Ok(listener)
+}
+
+/// Runs a command. On failure the error is the last line of its error output, or `fallback`.
+fn run_cmd(command: &mut Command, fallback: &str) -> Result<(), String> {
+    let output = command.output().map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&output.stderr).lines().last().unwrap_or(fallback).trim().to_owned())
 }

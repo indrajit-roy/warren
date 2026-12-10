@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
 import { useSharedValue, withSpring } from "react-native-reanimated";
 
-// A light part on a soft spring goes a little past its end point and comes back.
 export const turnSpring = { mass: 0.6, damping: 10, stiffness: 230 };
 export const pressSpring = { mass: 0.4, damping: 14, stiffness: 320 };
-// The knob of a switch goes only a little past its end point.
 export const switchSpring = { mass: 0.6, damping: 14, stiffness: 230 };
 export const panelSpring = { mass: 0.7, damping: 15, stiffness: 190 };
 export const colorFade = {
@@ -12,21 +10,17 @@ export const colorFade = {
   transitionDuration: 220,
 } as const;
 
-type Spring = typeof turnSpring;
-
-/** Limits a number to the range 0 to 1. A spring goes past its end points, a fade must not. */
 export function clamp01(value: number): number {
   "worklet";
   return Math.min(Math.max(value, 0), 1);
 }
 
-/**
- * Gives an animated value that follows `target` with a spring.
- *
- * @example
- * const turn = useSpring(isOpen ? 1 : 0, panelSpring); // moves from 0 to 1 when isOpen changes
- */
-export function useSpring(target: number, spring: Spring) {
+export function pressDepth(grip: number): number {
+  "worklet";
+  return clamp01((grip - 0.35) / 0.65);
+}
+
+export function useSpring(target: number, spring: typeof turnSpring) {
   const value = useSharedValue(target);
   useEffect(() => {
     value.set(withSpring(target, spring));
@@ -34,14 +28,7 @@ export function useSpring(target: number, spring: Spring) {
   return value;
 }
 
-/**
- * Follows the pointer on a `Pressable`. `grip` is 0 at rest, 0.35 with the pointer over the
- * part, and 1 during a press. It moves with a spring, so the response feels physical.
- *
- * @example
- * const { grip, pointerProps } = useGrip();
- * <Pressable {...pointerProps} onPress={save} />
- */
+// Tracks pointer state on a Pressable: 0 at rest, 0.35 hovered, 1 pressed.
 export function useGrip() {
   const [isHovered, setIsHovered] = useState(false);
   const [isPressed, setIsPressed] = useState(false);
@@ -55,8 +42,25 @@ export function useGrip() {
   return { grip, pointerProps };
 }
 
-/** Gives how far a press went, 0 to 1, from a `grip` value. The pointer over the part gives 0. */
-export function pressDepth(grip: number): number {
-  "worklet";
-  return clamp01((grip - 0.35) / 0.65);
+// Optimistic boolean value: shows the toggled state at once, then reverts after 2 s if unchanged.
+export function useShownValue(value: boolean): [shownValue: boolean, markPressed: () => void] {
+  const [pressedFrom, setPressedFrom] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    if (pressedFrom === undefined) return;
+    const timer = setTimeout(() => setPressedFrom(undefined), 2000);
+    return () => clearTimeout(timer);
+  }, [pressedFrom]);
+  return [pressedFrom === value ? !value : value, () => setPressedFrom(value)];
+}
+
+// Mounts immediately when opened, and unmounts after `delayMs` when closed so springs can finish.
+export function useMounted(isOpen: boolean, delayMs: number): boolean {
+  const [isMounted, setIsMounted] = useState(isOpen);
+  if (isOpen && !isMounted) setIsMounted(true);
+  useEffect(() => {
+    if (isOpen) return;
+    const timer = setTimeout(() => setIsMounted(false), delayMs);
+    return () => clearTimeout(timer);
+  }, [isOpen, delayMs]);
+  return isMounted;
 }

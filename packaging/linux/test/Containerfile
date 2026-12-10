@@ -1,35 +1,19 @@
-# A fresh Linux desktop system for scripts/check_install_linux.sh: systemd runs as the first
-# process, as on a real computer, and the user "mate" can use sudo. Only what a desktop system has
-# from the start is here (and python3, for the checks); the Warren package must bring the rest
-# (OpenVPN, WebKitGTK, and more).
-# Build with --build-arg BASE=docker.io/library/ubuntu:24.04 (or ubuntu:26.04, debian:13,
-# fedora:43, fedora:45).
+# A fresh Linux desktop system for scripts/check_install_linux.sh: systemd is the first process, and the user
+# "mate" can use sudo. Only what a desktop has from the start is here (and python3 for the checks); the Warren
+# package must bring the rest. BASE: ubuntu:24.04, ubuntu:26.04, debian:13, fedora:43, fedora:45. FETCH: "curl"
+# or "wget". RESOLVED: "systemd-resolved", or empty on Debian, which does not use it from the start.
+# Rosetta's system calls do not match the system call filters of systemd's own services, so the filters are
+# off here (Warren's units have none). systemd-binfmt would remove the Rosetta entry.
 ARG BASE
 FROM ${BASE}
-
-# FETCH is "curl" or "wget": the download tool of the system. Ubuntu Desktop may have only wget.
-# RESOLVED is "systemd-resolved" on systems that use it from the start (Ubuntu), and empty on
-# Debian, which does not. scripts/check_install_linux.sh turns it on when the system has it.
-ARG FETCH=curl
-ARG RESOLVED=systemd-resolved
-RUN if command -v apt-get >/dev/null; then \
-      apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        systemd systemd-sysv dbus sudo ca-certificates iproute2 procps python3 "$FETCH" $RESOLVED \
-        && rm -rf /var/lib/apt/lists/*; \
-    else \
-      dnf install -y systemd systemd-resolved dbus-daemon sudo iproute procps-ng python3 "$FETCH" \
-        && dnf clean all; \
-    fi
-# On a Mac, Rosetta runs these amd64 programs. Rosetta's system calls do not match the system call
-# filters of systemd's own services (journald, logind, resolved), and the filters stop them. This
-# turns the filters off for each service, only in this test system. Warren's units have no filter.
-# systemd-binfmt is off too: at start it removes the Rosetta entry, and then no program runs.
-RUN mkdir -p /etc/systemd/system/service.d \
-    && printf '[Service]\nSystemCallFilter=\nSystemCallArchitectures=\nMemoryDenyWriteExecute=no\n' \
-      >/etc/systemd/system/service.d/10-rosetta.conf \
-    && ln -sf /dev/null /etc/systemd/system/systemd-binfmt.service \
-    && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.automount \
-    && ln -sf /dev/null /etc/systemd/system/proc-sys-fs-binfmt_misc.mount
-RUN useradd -m -s /bin/bash mate && echo "mate ALL=(ALL) NOPASSWD: ALL" >/etc/sudoers.d/mate
+ARG FETCH=curl RESOLVED=systemd-resolved
+RUN if command -v apt-get >/dev/null; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y \
+      --no-install-recommends systemd systemd-sysv dbus sudo ca-certificates iproute2 procps python3 "$FETCH" $RESOLVED \
+      && rm -rf /var/lib/apt/lists/*; \
+    else dnf install -y systemd systemd-resolved dbus-daemon sudo iproute procps-ng python3 "$FETCH" && dnf clean all; fi \
+    && mkdir -p /etc/systemd/system/service.d \
+    && printf '[Service]\nSystemCallFilter=\nSystemCallArchitectures=\nMemoryDenyWriteExecute=no\n' >/etc/systemd/system/service.d/10-rosetta.conf \
+    && for UNIT in systemd-binfmt.service proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount; do ln -sf /dev/null "/etc/systemd/system/$UNIT"; done \
+    && useradd -m -s /bin/bash mate && echo "mate ALL=(ALL) NOPASSWD: ALL" >/etc/sudoers.d/mate
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

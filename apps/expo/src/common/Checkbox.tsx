@@ -1,23 +1,14 @@
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
-import { clamp01, pressDepth, pressSpring, useGrip, useSpring } from "./motion";
-import { shared } from "./styles";
-import { useColors } from "./theme";
-import { useShownValue } from "./useShownValue";
+import { clamp01, pressDepth, pressSpring, useGrip, useShownValue, useSpring } from "./motion";
+import { shared, useColors } from "./theme";
 
-const fadedProperties: ("backgroundColor" | "borderColor")[] = ["backgroundColor", "borderColor"];
-const boxFade = { transitionProperty: fadedProperties, transitionDuration: 160 };
+const boxFade = {
+  transitionProperty: ["backgroundColor", "borderColor"] as ("backgroundColor" | "borderColor")[],
+  transitionDuration: 160,
+};
 
-/**
- * A small check box with its text. Use it for an on/off choice in a dense list, where a switch
- * is too large. A press on the text also changes the box.
- *
- * @example
- * <Checkbox label="Use stag.example.com" value={isOn} onChange={setIsOn}>
- *   <Text>stag.example.com</Text>
- * </Checkbox>
- */
 export function Checkbox({
   label,
   value,
@@ -29,7 +20,6 @@ export function Checkbox({
   value: boolean;
   onChange: (value: boolean) => void;
   children: ReactNode;
-  /** A stable name for the end-to-end checks. React Native Web gives it as `data-testid`. */
   testID?: string;
 }) {
   const colors = useColors();
@@ -43,7 +33,7 @@ export function Checkbox({
     opacity: clamp01(tick.value),
     transform: [{ rotate: "45deg" }, { scale: 0.5 + 0.5 * tick.value }],
   }));
-  const edge = shownValue ? colors.accent : colors.ink3;
+
   return (
     <Pressable
       accessibilityRole="checkbox"
@@ -60,7 +50,10 @@ export function Checkbox({
       <Animated.View
         style={[
           styles.box,
-          { borderColor: edge, backgroundColor: shownValue ? colors.accent : "transparent" },
+          {
+            borderColor: shownValue ? colors.accent : colors.ink3,
+            backgroundColor: shownValue ? colors.accent : "transparent",
+          },
           boxFade,
           boxStyle,
         ]}
@@ -82,6 +75,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  // Two sides of a small box, turned 45 degrees, make the check mark.
   tick: { width: 5, height: 8.5, marginTop: -2, borderRightWidth: 1.75, borderBottomWidth: 1.75 },
 });

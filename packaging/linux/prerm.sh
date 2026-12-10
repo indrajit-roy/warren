@@ -1,19 +1,8 @@
 #!/bin/sh
-# Runs as root before the .deb or .rpm removes its files: on removal, stops the VPN helper and its
-# socket. Stopping the helper also stops its tunnels, and their DNS rules go with them.
-#
-# The same file serves both package types. The first argument is "remove" from dpkg, and 0 from
-# rpm. An upgrade gives "upgrade" (dpkg) or 1 (rpm): then the helper keeps going, and postinst.sh
-# of the new version restarts it.
+# Runs as root before the .deb or .rpm removes its files ($1: "remove" (dpkg) or 0 (rpm)): stops the VPN helper (and so
+# its tunnels and DNS rules) and its socket. On an upgrade the helper keeps going, and the new postinst.sh restarts it.
 set -e
-case "$1" in
-  remove | 0) ;;
-  *) exit 0 ;;
-esac
-if [ -d /run/systemd/system ]; then
-  systemctl disable --now warren-vpnd.socket >/dev/null 2>&1 || true
-  systemctl stop warren-vpnd.service >/dev/null 2>&1 || true
-else
-  systemctl disable warren-vpnd.socket >/dev/null 2>&1 || true
-fi
-exit 0
+[ "$1" = remove ] || [ "$1" = 0 ] || exit 0
+[ -d /run/systemd/system ] || { systemctl disable warren-vpnd.socket >/dev/null 2>&1 || true; exit 0; }
+systemctl disable --now warren-vpnd.socket >/dev/null 2>&1 || true
+systemctl stop warren-vpnd.service >/dev/null 2>&1 || true

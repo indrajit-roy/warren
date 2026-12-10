@@ -1,131 +1,90 @@
-//! The root helper of Warren.
-//!
-//! The service manager (launchd on macOS, systemd on Linux) starts it when a client opens the
-//! socket. It runs one OpenVPN process for each connected
-//! profile, and it owns the DNS rule and the routes of each tunnel. It stops when no tunnel is up
-//! and no client is connected.
-//!
-//! The same program in `hook` mode is what OpenVPN calls when a tunnel is up. The hook reads what
-//! the VPN server sent and gives it to the helper.
-
-use std::{
-    collections::HashMap,
-    ffi::c_int,
-    fs,
-    io::{BufRead, BufReader, Read, Write},
-    net::Ipv4Addr,
-    os::unix::{
-        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-        net::UnixStream,
-    },
-    path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
-    thread,
-    time::{Duration, Instant},
-};
+//! The root helper of Warren. launchd or systemd starts it when a client opens the socket. It runs one
+//! OpenVPN per connected profile, owns the DNS rule and routes of each tunnel, and exits when idle.
+//! In `hook` mode it is what OpenVPN runs when a tunnel is up: it sends the server's routes and DNS.
 
 mod system;
 
-use system::{
-    LOG_DIR, OPENVPN, PROFILE_DIR, RUN_DIR, add_route, check_dns_ready, console_user, listener,
-    openvpn_system_args, peer_user, remove_all_dns_rules, remove_dns_rule, set_dns_rule,
-};
-use vpn_helper::{
-    net::{TAILSCALE_RANGE, overlaps, parse_device, parse_domain},
-    profile::{profile_id, validate},
-    protocol::{Event, ProfileState, Request, Route, SOCKET_PATH, Status},
-};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::{fs::MetadataExt, fs::OpenOptionsExt, fs::PermissionsExt, net::UnixStream};
+use std::process::{self, Child, Command, Stdio};
+use std::sync::{Arc, Mutex, atomic::AtomicBool, atomic::Ordering};
+use std::time::{Duration, Instant};
+use std::{collections::HashMap, ffi::c_int, fs, net::Ipv4Addr, path::Path, thread};
+
+use system::*;
+use vpn_helper::net::{TAILSCALE_RANGE, overlaps, parse_device, parse_domain};
+use vpn_helper::profile::{profile_id, validate};
+use vpn_helper::protocol::{Event, ProfileState, Request, Route, SOCKET_PATH, Status, TunnelUp, json_line};
 
 const IDLE_BEFORE_EXIT: Duration = Duration::from_secs(20);
-/// Time that tunnels stay up with no client. It lets the app start again (an update) with no drop.
+/// Time that tunnels stay up with no client, so the app can restart (an update) with no drop.
 const OWNER_GONE_BEFORE_STOP: Duration = Duration::from_secs(10);
-/// A profile is about 15 KiB. This limit stops a client that sends a line with no end.
+/// A profile is about 15 KiB. This stops a client that sends a line with no end.
 const MAX_REQUEST_BYTES: u64 = 256 * 1024;
 
 static TERMINATE: AtomicBool = AtomicBool::new(false);
 
-/// One running OpenVPN process and the system settings that the helper made for it.
+/// One OpenVPN process and what clients see of it.
+#[derive(Default)]
 struct Tunnel {
     pid: u32,
-    status: Status,
-    /// True after the user asked for a disconnect, so the end of the process is not a failure.
+    state: ProfileState,
+    /// The user asked for a disconnect, so the end of the process is not a failure.
     stopping: bool,
-    domains: Vec<String>,
-    /// The tunnel interface, for example `tun0`. It is empty until the tunnel is up.
+    /// The tunnel interface, for example `tun0`. Empty until the tunnel is up.
     device: String,
-    dns_servers: Vec<Ipv4Addr>,
     routes_added: Vec<Route>,
-    skipped_routes: Vec<String>,
-    /// Why the helper stopped the tunnel itself. It is the failure reason in place of the last
-    /// line of the OpenVPN log.
+    /// Why the helper stopped the tunnel itself. It replaces the last OpenVPN log line.
     failure: Option<String>,
 }
 
+impl Tunnel {
+    fn set_domains(&mut self, domains: Vec<String>) -> Result<(), String> {
+        self.state.domains = domains;
+        if self.state.status == Status::Connected { set_dns_rule(&self.state, &self.device) } else { Ok(()) }
+    }
+}
+
+#[derive(Default)]
 struct Helper {
     tunnels: Mutex<HashMap<String, Tunnel>>,
-    clients: Mutex<Vec<(u64, UnixStream)>>,
+    clients: Mutex<Vec<(usize, UnixStream)>>,
+}
+
+fn terminate(pid: u32) {
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
 }
 
 /// Stops the OpenVPN processes that an earlier helper left, then removes all DNS rules.
 fn clean_up_leftovers() {
     for entry in fs::read_dir(RUN_DIR).into_iter().flatten().flatten() {
         let pid = fs::read_to_string(entry.path()).unwrap_or_default();
-        let command = Command::new("/bin/ps")
-            .args(["-o", "command=", "-p", pid.trim()])
-            .output();
-        // The process id can belong to another program by now, so check what it runs.
-        if command.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).starts_with(OPENVPN)) {
-            if let Ok(pid) = pid.trim().parse::<i32>() {
-                unsafe { libc::kill(pid, libc::SIGTERM) };
-            }
+        let command = Command::new("/bin/ps").args(["-o", "command=", "-p", pid.trim()]).output();
+        // The pid can belong to another program by now, so check what it runs.
+        if command.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).starts_with(OPENVPN))
+            && let Ok(pid) = pid.trim().parse()
+        {
+            terminate(pid);
         }
         let _ = fs::remove_file(entry.path());
     }
     remove_all_dns_rules();
 }
 
-/// Checks that only root can change the program that the helper is about to run as root.
+/// Checks that only root can change a program that the helper runs as root.
 fn check_owned_by_root(path: &str) -> Result<(), String> {
     let metadata = fs::metadata(path).map_err(|error| format!("{path}: {error}"))?;
-    if metadata.uid() == 0 && metadata.mode() & 0o022 == 0 {
-        Ok(())
-    } else {
-        Err(format!(
-            "{path} must belong to root and be writable by root only"
-        ))
-    }
+    let is_safe = metadata.uid() == 0 && metadata.mode() & 0o022 == 0;
+    is_safe.then_some(()).ok_or_else(|| format!("{path} must belong to root and be writable by root only"))
 }
 
-fn profile_path(id: &str) -> PathBuf {
-    PathBuf::from(PROFILE_DIR).join(format!("{id}.ovpn"))
-}
-
-fn pid_path(id: &str) -> PathBuf {
-    PathBuf::from(RUN_DIR).join(format!("{id}.pid"))
-}
-
-fn log_path(id: &str) -> PathBuf {
-    PathBuf::from(LOG_DIR).join(format!("{id}.log"))
-}
-
-/// Gives the last line that OpenVPN wrote for a profile, as the reason for a failure.
 fn last_log_line(id: &str) -> String {
-    let log = fs::read(log_path(id)).unwrap_or_default();
-    let line = String::from_utf8_lossy(&log)
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or("OpenVPN stopped and wrote no reason")
-        .trim()
-        .to_owned();
-    line.chars().take(200).collect()
+    let log = String::from_utf8_lossy(&fs::read(format!("{LOG_DIR}/{id}.log")).unwrap_or_default()).into_owned();
+    let line = log.lines().rev().find(|line| !line.trim().is_empty());
+    line.unwrap_or("OpenVPN stopped and wrote no reason").trim().chars().take(200).collect()
 }
 
-/// Checks each domain and gives the list in normal form with no repeats.
+/// Gives the domains in normal form with no repeats.
 fn parse_domains(domains: Vec<String>) -> Result<Vec<String>, String> {
     let mut parsed = Vec::new();
     for domain in domains {
@@ -138,51 +97,19 @@ fn parse_domains(domains: Vec<String>) -> Result<Vec<String>, String> {
 }
 
 impl Helper {
-    /// Gives the state of each saved profile.
     fn state(&self) -> Event {
         let tunnels = self.tunnels.lock().unwrap();
-        let mut ids: Vec<String> = fs::read_dir(PROFILE_DIR)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                entry
-                    .file_name()
-                    .to_str()?
-                    .strip_suffix(".ovpn")
-                    .map(str::to_owned)
-            })
+        let mut ids: Vec<String> = (fs::read_dir(PROFILE_DIR).into_iter().flatten().flatten())
+            .filter_map(|entry| entry.file_name().to_str()?.strip_suffix(".ovpn").map(str::to_owned))
             .collect();
         ids.sort();
-        let profiles = ids
-            .into_iter()
-            .map(|id| match tunnels.get(&id) {
-                Some(tunnel) => ProfileState {
-                    status: tunnel.status.clone(),
-                    dns_servers: tunnel.dns_servers.clone(),
-                    domains: tunnel.domains.clone(),
-                    skipped_routes: tunnel.skipped_routes.clone(),
-                    id,
-                },
-                None => ProfileState {
-                    id,
-                    status: Status::Off,
-                    dns_servers: Vec::new(),
-                    domains: Vec::new(),
-                    skipped_routes: Vec::new(),
-                },
-            })
-            .collect();
-        Event::State { profiles }
+        let state = |id: String| tunnels.get(&id).map_or_else(|| ProfileState::off(id), |t| t.state.clone());
+        Event::State { profiles: ids.into_iter().map(state).collect() }
     }
 
-    /// Sends the current state to each connected client.
     fn broadcast(&self) {
-        let line = event_line(&self.state());
-        self.clients
-            .lock()
-            .unwrap()
-            .retain_mut(|(_, client)| client.write_all(line.as_bytes()).is_ok());
+        let line = json_line(&self.state());
+        self.clients.lock().unwrap().retain_mut(|(_, client)| client.write_all(line.as_bytes()).is_ok());
     }
 
     /// Does what one request asks. `from_root` is true when the sender runs as root.
@@ -193,19 +120,12 @@ impl Helper {
             Request::Remove { profile } => self.remove(&profile),
             Request::Connect { profile, domains } => self.connect(&profile, domains),
             Request::Disconnect { profile } => self.disconnect(&profile),
-            Request::SetDomains { profile, domains } => self.set_domains(&profile, domains),
-            Request::HookUp {
-                profile,
-                device,
-                gateway,
-                routes,
-                dns,
-            } => {
-                if !from_root {
-                    return Err("only the helper's own hook can send this".to_owned());
-                }
-                self.tunnel_is_up(&profile, &device, gateway, routes, dns)
+            Request::SetDomains { profile, domains } => {
+                let (id, domains) = (profile_id(&profile)?, parse_domains(domains)?);
+                self.tunnels.lock().unwrap().get_mut(&id).map_or(Ok(()), |tunnel| tunnel.set_domains(domains))
             }
+            Request::HookUp(up) if from_root => self.tunnel_is_up(up),
+            Request::HookUp(_) => Err("only the helper's own hook can send this".to_owned()),
         }
     }
 
@@ -216,37 +136,29 @@ impl Helper {
         if self.tunnels.lock().unwrap().contains_key(&id) {
             return Err(format!("disconnect {id} before you import it again"));
         }
-        fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(profile_path(&id))
-            .and_then(|mut file| file.write_all(config.as_bytes()))
+        let path = format!("{PROFILE_DIR}/{id}.ovpn");
+        let file = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path);
+        file.and_then(|mut file| file.write_all(config.as_bytes()))
             .map_err(|error| format!("could not save the profile: {error}"))
     }
 
-    /// Deletes a saved profile and clears its failure, if it has one.
     fn remove(&self, profile: &str) -> Result<(), String> {
         let id = profile_id(profile)?;
         let mut tunnels = self.tunnels.lock().unwrap();
-        if tunnels
-            .get(&id)
-            .is_some_and(|tunnel| tunnel.status.is_active())
-        {
+        if tunnels.get(&id).is_some_and(|tunnel| tunnel.state.status.is_active()) {
             return Err(format!("disconnect {id} before you remove it"));
         }
-        fs::remove_file(profile_path(&id))
-            .map_err(|error| format!("could not remove the profile {id}: {error}"))?;
+        let removed = fs::remove_file(format!("{PROFILE_DIR}/{id}.ovpn"));
+        removed.map_err(|error| format!("could not remove the profile {id}: {error}"))?;
         tunnels.remove(&id);
         Ok(())
     }
 
     /// Starts OpenVPN for a profile. For a profile that already runs, it only updates the domains.
     fn connect(self: &Arc<Self>, profile: &str, domains: Vec<String>) -> Result<(), String> {
-        let id = profile_id(profile)?;
-        let domains = parse_domains(domains)?;
-        if !profile_path(&id).is_file() {
+        let (id, domains) = (profile_id(profile)?, parse_domains(domains)?);
+        let config = format!("{PROFILE_DIR}/{id}.ovpn");
+        if !Path::new(&config).is_file() {
             return Err(format!("there is no profile named {id}"));
         }
         check_owned_by_root(OPENVPN)?;
@@ -254,79 +166,42 @@ impl Helper {
         let system_args = openvpn_system_args()?;
 
         let mut tunnels = self.tunnels.lock().unwrap();
-        if let Some(tunnel) = tunnels
-            .get_mut(&id)
-            .filter(|tunnel| tunnel.status.is_active())
-        {
-            tunnel.domains = domains;
-            if tunnel.status == Status::Connected {
-                set_dns_rule(&id, &tunnel.device, &tunnel.dns_servers, &tunnel.domains)?;
-            }
-            return Ok(());
+        if let Some(tunnel) = tunnels.get_mut(&id).filter(|tunnel| tunnel.state.status.is_active()) {
+            return tunnel.set_domains(domains);
         }
-
         let io_error = |error: std::io::Error| format!("could not start OpenVPN: {error}");
-        let log = fs::File::create(log_path(&id)).map_err(io_error)?;
-        let hook = std::env::current_exe().map_err(io_error)?;
+        let log = fs::File::create(format!("{LOG_DIR}/{id}.log")).map_err(io_error)?;
+        let hook = format!("{} hook", std::env::current_exe().map_err(io_error)?.display());
+        // The helper owns DNS and routes. OpenVPN must not change them or send all traffic to the tunnel.
+        #[rustfmt::skip]
         let child = Command::new(OPENVPN)
-            .arg("--config")
-            .arg(profile_path(&id))
-            .args(["--verb", "3"])
-            // The helper owns DNS and routes. OpenVPN must not change them, and it must never
-            // send all traffic through the tunnel.
-            .args(["--pull-filter", "ignore", "redirect-gateway"])
-            .args(["--route-noexec", "--script-security", "2"])
-            .arg("--route-up")
-            .arg(format!("{} hook", hook.display()))
+            .args(["--config", &config, "--verb", "3", "--pull-filter", "ignore", "redirect-gateway", "--route-noexec",
+                "--script-security", "2", "--route-up", &hook, "--setenv", "CP_PROFILE", &id])
             .args(system_args)
-            .args(["--setenv", "CP_PROFILE", &id])
-            .stdin(Stdio::null())
-            .stdout(log.try_clone().map_err(io_error)?)
-            .stderr(log)
-            .spawn()
-            .map_err(io_error)?;
-        let _ = fs::write(pid_path(&id), child.id().to_string());
-        tunnels.insert(
-            id.clone(),
-            Tunnel {
-                pid: child.id(),
-                status: Status::Connecting,
-                stopping: false,
-                domains,
-                device: String::new(),
-                dns_servers: Vec::new(),
-                routes_added: Vec::new(),
-                skipped_routes: Vec::new(),
-                failure: None,
-            },
-        );
-        drop(tunnels);
-
+            .stdin(Stdio::null()).stdout(log.try_clone().map_err(io_error)?).stderr(log)
+            .spawn().map_err(io_error)?;
+        let _ = fs::write(format!("{RUN_DIR}/{id}.pid"), child.id().to_string());
+        let state = ProfileState { status: Status::Connecting, domains, ..ProfileState::off(id.clone()) };
+        tunnels.insert(id.clone(), Tunnel { pid: child.id(), state, ..Tunnel::default() });
         let helper = Arc::clone(self);
         thread::spawn(move || helper.wait_for_end(id, child));
         Ok(())
     }
 
-    /// Waits until an OpenVPN process ends, then removes what the helper made for it.
     fn wait_for_end(&self, id: String, mut child: Child) {
         let _ = child.wait();
         let mut tunnels = self.tunnels.lock().unwrap();
-        // A newer tunnel for the same profile has another process id, and this end is not about it.
-        if tunnels
-            .get(&id)
-            .is_some_and(|tunnel| tunnel.pid == child.id())
-        {
-            // The routes go away with the tunnel interface. The DNS rule does on Linux, but not on
-            // macOS.
-            remove_dns_rule(&id, &tunnels[&id].device);
-            let _ = fs::remove_file(pid_path(&id));
-            if tunnels[&id].stopping {
+        // A newer tunnel for the same profile has another pid, and this end is not about it.
+        if let Some(tunnel) = tunnels.get_mut(&id).filter(|tunnel| tunnel.pid == child.id()) {
+            // The routes go away with the interface. The DNS rule does on Linux, not on macOS.
+            remove_dns_rule(&id, &tunnel.device);
+            let _ = fs::remove_file(format!("{RUN_DIR}/{id}.pid"));
+            if tunnel.stopping {
                 tunnels.remove(&id);
-            } else if let Some(tunnel) = tunnels.get_mut(&id) {
-                tunnel.status = Status::Failed {
-                    reason: tunnel.failure.take().unwrap_or_else(|| last_log_line(&id)),
-                };
-                tunnel.dns_servers.clear();
+            } else {
+                let reason = tunnel.failure.take().unwrap_or_else(|| last_log_line(&id));
+                tunnel.state.status = Status::Failed { reason };
+                tunnel.state.dns_servers.clear();
             }
         }
         drop(tunnels);
@@ -338,163 +213,114 @@ impl Helper {
         let id = profile_id(profile)?;
         let mut tunnels = self.tunnels.lock().unwrap();
         match tunnels.get_mut(&id) {
-            Some(tunnel) if tunnel.status.is_active() => {
+            Some(tunnel) if tunnel.state.status.is_active() => {
                 tunnel.stopping = true;
-                unsafe { libc::kill(tunnel.pid as i32, libc::SIGTERM) };
+                terminate(tunnel.pid);
             }
             // A failed tunnel has no process. Disconnect only clears the failure.
-            Some(_) => {
-                tunnels.remove(&id);
-            }
+            Some(_) => drop(tunnels.remove(&id)),
             None => {}
         }
         Ok(())
     }
 
-    /// Changes the domain list of a tunnel. A connected tunnel gets a new DNS rule at once.
-    fn set_domains(&self, profile: &str, domains: Vec<String>) -> Result<(), String> {
-        let id = profile_id(profile)?;
-        let domains = parse_domains(domains)?;
-        if let Some(tunnel) = self.tunnels.lock().unwrap().get_mut(&id) {
-            tunnel.domains = domains;
-            if tunnel.status == Status::Connected {
-                set_dns_rule(&id, &tunnel.device, &tunnel.dns_servers, &tunnel.domains)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Adds the routes and the DNS rule of a tunnel that came up.
-    /// OpenVPN calls the hook again after each reconnect, so each step is safe to repeat.
-    fn tunnel_is_up(
-        &self,
-        profile: &str,
-        device: &str,
-        gateway: Ipv4Addr,
-        routes: Vec<Route>,
-        dns: Vec<Ipv4Addr>,
-    ) -> Result<(), String> {
-        let device = if device.is_empty() {
-            String::new()
-        } else {
-            parse_device(device)?
-        };
+    /// Adds the routes and DNS rule of a tunnel that came up. OpenVPN runs the hook again after each
+    /// reconnect, so each step is safe to repeat.
+    fn tunnel_is_up(&self, TunnelUp { profile, device, gateway, routes, dns }: TunnelUp) -> Result<(), String> {
+        let device = if device.is_empty() { device } else { parse_device(&device)? };
         let mut tunnels = self.tunnels.lock().unwrap();
-        let tunnel = tunnels
-            .get_mut(profile)
-            .filter(|tunnel| !tunnel.stopping)
+        let tunnel = (tunnels.get_mut(&profile).filter(|tunnel| !tunnel.stopping))
             .ok_or_else(|| format!("no tunnel runs for {profile}"))?;
-
         // A reconnect can make a new interface. The rule of the old one went away with it.
         tunnel.device = device;
-        tunnel.skipped_routes.clear();
+        tunnel.state.skipped_routes.clear();
         for route in routes {
-            let name = format!("{} mask {}", route.network, route.netmask);
-            if overlaps(route, TAILSCALE_RANGE) {
-                tunnel
-                    .skipped_routes
-                    .push(format!("{name}: it overlaps the Tailscale range"));
-                continue;
-            }
-            match add_route(route, gateway, &tunnel.device) {
-                Ok(()) => {
-                    if !tunnel.routes_added.contains(&route) {
-                        tunnel.routes_added.push(route);
-                    }
+            let added = if overlaps(route, TAILSCALE_RANGE) {
+                Err("it overlaps the Tailscale range".to_owned())
+            } else {
+                add_route(route, gateway, &tunnel.device)
+            };
+            let is_known = tunnel.routes_added.contains(&route);
+            match added {
+                Ok(()) if !is_known => tunnel.routes_added.push(route),
+                // A reconnect that keeps the interface also keeps our route.
+                Err(reason) if !(is_known && reason.contains("File exists")) => {
+                    tunnel.state.skipped_routes.push(format!("{} mask {}: {reason}", route.network, route.netmask));
                 }
-                // A reconnect can keep the tunnel interface, and then our route is still there.
-                // It can also make a new interface, and then the route is gone and the add works.
-                Err(reason)
-                    if reason.contains("File exists") && tunnel.routes_added.contains(&route) => {}
-                Err(reason) => tunnel.skipped_routes.push(format!("{name}: {reason}")),
+                _ => {}
             }
         }
-        // A VPN server can also send a public DNS server such as 8.8.8.8. Company names must go
-        // to the company server only.
-        tunnel.dns_servers = dns.into_iter().filter(Ipv4Addr::is_private).collect();
-        let dns_rule = set_dns_rule(
-            profile,
-            &tunnel.device,
-            &tunnel.dns_servers,
-            &tunnel.domains,
-        );
-        if let Err(reason) = dns_rule {
-            // A tunnel without its DNS rule sends company names to the wrong server. Stop it and
-            // show why, so the user does not see "Connected" while company names fail.
-            // `wait_for_end` sets the failure when OpenVPN is gone.
-            tunnel.failure = Some(reason);
-            unsafe { libc::kill(tunnel.pid as i32, libc::SIGTERM) };
-            return Ok(());
+        // A server can also send a public DNS server such as 8.8.8.8. Company names go to private ones only.
+        tunnel.state.dns_servers = dns.into_iter().filter(Ipv4Addr::is_private).collect();
+        match set_dns_rule(&tunnel.state, &tunnel.device) {
+            Ok(()) => tunnel.state.status = Status::Connected,
+            // Without its DNS rule, company names go to the wrong server. Stop the tunnel rather than
+            // show "Connected"; `wait_for_end` shows the failure when OpenVPN is gone.
+            Err(reason) => {
+                tunnel.failure = Some(reason);
+                terminate(tunnel.pid);
+            }
         }
-        tunnel.status = Status::Connected;
         Ok(())
     }
 
-    /// Stops all tunnels, removes all DNS rules and ends the helper.
     fn shut_down(&self) -> ! {
-        for tunnel in self.tunnels.lock().unwrap().values() {
-            unsafe { libc::kill(tunnel.pid as i32, libc::SIGTERM) };
-        }
+        self.tunnels.lock().unwrap().values().for_each(|tunnel| terminate(tunnel.pid));
         thread::sleep(Duration::from_secs(1));
         clean_up_leftovers();
-        std::process::exit(0);
+        process::exit(0);
     }
 
-    /// Reads the requests of one client until it disconnects.
-    fn serve(self: &Arc<Self>, client_id: u64, mut stream: UnixStream, from_root: bool) {
-        let Ok(input) = stream.try_clone() else {
-            return;
-        };
-        let mut reader = BufReader::new(input);
-        loop {
-            let mut line = String::new();
-            match reader.by_ref().take(MAX_REQUEST_BYTES).read_line(&mut line) {
-                Ok(length) if length > 0 && line.ends_with('\n') => {}
-                _ => break,
-            }
+    fn serve(self: &Arc<Self>, client_id: usize, mut stream: UnixStream, from_root: bool) {
+        let Ok(input) = stream.try_clone() else { return };
+        let (mut reader, mut line) = (BufReader::new(input), String::new());
+        while reader.by_ref().take(MAX_REQUEST_BYTES).read_line(&mut line).is_ok() && line.ends_with('\n') {
             let request = serde_json::from_str::<Request>(&line);
-            let is_hook = matches!(request, Ok(Request::HookUp { .. }));
+            line.clear();
+            let is_hook = matches!(request, Ok(Request::HookUp(_)));
             let result = request
                 .map_err(|error| format!("the request is not valid: {error}"))
                 .and_then(|request| self.handle(request, from_root));
-            match result {
-                Ok(()) => {
-                    if is_hook {
-                        let _ = stream.write_all(event_line(&Event::Ok).as_bytes());
-                    }
-                    self.broadcast();
-                }
-                Err(message) => {
-                    let _ = stream.write_all(event_line(&Event::Error { message }).as_bytes());
-                }
+            if let Err(message) = result {
+                let _ = stream.write_all(json_line(&Event::Error { message }).as_bytes());
+                continue;
+            }
+            if is_hook {
+                let _ = stream.write_all(json_line(&Event::Ok).as_bytes());
+            }
+            self.broadcast();
+        }
+        self.clients.lock().unwrap().retain(|(id, _)| *id != client_id);
+    }
+
+    /// Ends the helper on SIGTERM, when the app is gone with tunnels up, or when it is idle.
+    fn watch(&self) {
+        let (mut busy_at, mut owned_at) = (Instant::now(), Instant::now());
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            let has_tunnel = !self.tunnels.lock().unwrap().is_empty();
+            let has_client = !self.clients.lock().unwrap().is_empty();
+            owned_at = if has_client || !has_tunnel { Instant::now() } else { owned_at };
+            busy_at = if has_client || has_tunnel { Instant::now() } else { busy_at };
+            // The app owns the tunnels: stop them when it is gone (a crash, a force quit).
+            if TERMINATE.load(Ordering::Relaxed) || owned_at.elapsed() > OWNER_GONE_BEFORE_STOP {
+                self.shut_down();
+            }
+            // launchd or systemd keeps the socket and starts the helper again for the next client.
+            if busy_at.elapsed() > IDLE_BEFORE_EXIT {
+                process::exit(0);
             }
         }
-        self.clients
-            .lock()
-            .unwrap()
-            .retain(|(id, _)| *id != client_id);
     }
 }
 
-/// Gives an event as one line of JSON.
-fn event_line(event: &Event) -> String {
-    let mut line = serde_json::to_string(event).expect("events have only strings and lists");
-    line.push('\n');
-    line
-}
-
-/// Runs the helper until it is idle or launchd stops it.
 fn run_helper() -> Result<(), String> {
     if unsafe { libc::geteuid() } != 0 {
         return Err("the helper must run as root".to_owned());
     }
     let io_error = |error: std::io::Error| error.to_string();
-    for dir in [RUN_DIR, LOG_DIR] {
-        fs::create_dir_all(dir).map_err(io_error)?;
-    }
-    fs::create_dir_all(PROFILE_DIR).map_err(io_error)?;
+    [RUN_DIR, LOG_DIR, PROFILE_DIR].into_iter().try_for_each(fs::create_dir_all).map_err(io_error)?;
     fs::set_permissions(PROFILE_DIR, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
-
     extern "C" fn on_terminate(_signal: c_int) {
         TERMINATE.store(true, Ordering::Relaxed);
     }
@@ -502,83 +328,33 @@ fn run_helper() -> Result<(), String> {
 
     clean_up_leftovers();
     let listener = listener().map_err(io_error)?;
-    let helper = Arc::new(Helper {
-        tunnels: Mutex::new(HashMap::new()),
-        clients: Mutex::new(Vec::new()),
-    });
-
+    let helper = Arc::new(Helper::default());
     let watcher = Arc::clone(&helper);
-    thread::spawn(move || {
-        let mut busy_at = Instant::now();
-        let mut owned_at = Instant::now();
-        loop {
-            thread::sleep(Duration::from_secs(1));
-            if TERMINATE.load(Ordering::Relaxed) {
-                watcher.shut_down();
-            }
-            let has_tunnel = !watcher.tunnels.lock().unwrap().is_empty();
-            let has_client = !watcher.clients.lock().unwrap().is_empty();
-            // The app owns the tunnels. When the app is gone (a crash, a force quit), stop them.
-            if has_client || !has_tunnel {
-                owned_at = Instant::now();
-            } else if owned_at.elapsed() > OWNER_GONE_BEFORE_STOP {
-                watcher.shut_down();
-            }
-            let is_busy = has_tunnel || has_client;
-            if is_busy {
-                busy_at = Instant::now();
-            } else if busy_at.elapsed() > IDLE_BEFORE_EXIT {
-                // launchd or systemd keeps the socket and starts the helper again for the next
-                // client.
-                std::process::exit(0);
-            }
-        }
-    });
-
+    thread::spawn(move || watcher.watch());
     for (client_id, stream) in listener.incoming().flatten().enumerate() {
         // Only the user at the screen may control the VPN. Root is the helper's own hook.
-        let console_user = console_user();
-        let Some(user) =
-            peer_user(&stream).filter(|user| *user == 0 || Some(*user) == console_user)
-        else {
-            continue;
-        };
-        let Ok(for_broadcast) = stream.try_clone() else {
-            continue;
-        };
-        helper
-            .clients
-            .lock()
-            .unwrap()
-            .push((client_id as u64, for_broadcast));
+        let is_allowed = |&user: &u32| user == 0 || Some(user) == console_user();
+        let Some(user) = peer_user(&stream).filter(is_allowed) else { continue };
+        let Ok(for_broadcast) = stream.try_clone() else { continue };
+        helper.clients.lock().unwrap().push((client_id, for_broadcast));
         let helper = Arc::clone(&helper);
-        thread::spawn(move || helper.serve(client_id as u64, stream, user == 0));
+        thread::spawn(move || helper.serve(client_id, stream, user == 0));
     }
     Ok(())
 }
 
-/// Hook mode. OpenVPN runs this as root when a tunnel is up, and gives the details in the
-/// environment. The hook sends them to the helper, which adds the routes and the DNS rule.
+/// Hook mode: OpenVPN runs this as root when a tunnel is up. It sends the routes and DNS servers from
+/// its environment to the helper.
 fn run_hook() -> Result<(), String> {
     let variable = |name: &str| std::env::var(name).ok();
-    let numbered = |prefix: &str| {
-        let prefix = prefix.to_owned();
-        (1..).map_while(move |index| std::env::var(format!("{prefix}{index}")).ok())
-    };
-    let address = |text: String| {
-        text.parse::<Ipv4Addr>()
-            .map_err(|_| format!("{text} is not an address"))
-    };
-
+    let numbered = |prefix: &'static str| (1..).map_while(move |index| variable(&format!("{prefix}{index}")));
+    let address = |text: String| text.parse::<Ipv4Addr>().map_err(|_| format!("{text} is not an address"));
     let mut routes = Vec::new();
     for (index, network) in numbered("route_network_").enumerate() {
-        let netmask = variable(&format!("route_netmask_{}", index + 1));
-        routes.push(Route {
-            network: address(network)?,
-            netmask: address(netmask.unwrap_or_else(|| "255.255.255.255".to_owned()))?,
-        });
+        let netmask = variable(&format!("route_netmask_{}", index + 1)).unwrap_or("255.255.255.255".into());
+        routes.push(Route { network: address(network)?, netmask: address(netmask)? });
     }
-    let request = Request::HookUp {
+    let request = Request::HookUp(TunnelUp {
         profile: variable("CP_PROFILE").ok_or("CP_PROFILE is not set")?,
         device: variable("dev").unwrap_or_default(),
         gateway: address(variable("route_vpn_gateway").ok_or("route_vpn_gateway is not set")?)?,
@@ -586,17 +362,13 @@ fn run_hook() -> Result<(), String> {
         dns: numbered("foreign_option_")
             .filter_map(|option| option.strip_prefix("dhcp-option DNS ")?.parse().ok())
             .collect(),
-    };
+    });
 
     let io_error = |error: std::io::Error| format!("could not reach the helper: {error}");
     let mut stream = UnixStream::connect(SOCKET_PATH).map_err(io_error)?;
-    let mut line = serde_json::to_string(&request).map_err(|error| error.to_string())?;
-    line.push('\n');
-    stream.write_all(line.as_bytes()).map_err(io_error)?;
+    stream.write_all(json_line(&request).as_bytes()).map_err(io_error)?;
     let mut answer = String::new();
-    BufReader::new(stream)
-        .read_line(&mut answer)
-        .map_err(io_error)?;
+    BufReader::new(stream).read_line(&mut answer).map_err(io_error)?;
     match serde_json::from_str(&answer) {
         Ok(Event::Error { message }) => Err(message),
         _ => Ok(()),
@@ -604,12 +376,9 @@ fn run_hook() -> Result<(), String> {
 }
 
 fn main() {
-    let result = match std::env::args().nth(1).as_deref() {
-        Some("hook") => run_hook(),
-        _ => run_helper(),
-    };
+    let result = if std::env::args().nth(1).as_deref() == Some("hook") { run_hook() } else { run_helper() };
     if let Err(message) = result {
         eprintln!("warren-vpnd: {message}");
-        std::process::exit(1);
+        process::exit(1);
     }
 }

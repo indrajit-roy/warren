@@ -1,96 +1,45 @@
 #!/usr/bin/env python3
-"""Checks an installed Warren package on a test system (scripts/check_install_linux.sh runs it as
-root, inside the container).
+# Checks an installed Warren package on a test system (scripts/check_install_linux.sh runs it as root).
+# The test system has no tun device, so the checks stop at the last step that works without one: systemd
+# starts the helper from its socket, the helper takes a profile, and OpenVPN takes all the settings that
+# the helper gives it (an OpenVPN 2.6 that got the 2.7 setting `--dns-updown` would stop with "Unrecognized option").
+# With --no-init (no systemd runs), the checks look at the enabled socket unit on disk and start the helper by hand.
+# Example: python3 check_installed.py [--removed] [--no-init]   (--removed: nothing of the package stays)
+import json, os, pathlib, socket, stat, subprocess, sys, time
 
-The test system has no tun device, so no tunnel can come up. The checks stop at the last step that
-works without one: systemd starts the helper from its socket, the helper takes a profile, and
-OpenVPN takes all the settings that the helper gives it (an OpenVPN 2.6 that got the 2.7 setting
-`--dns-updown` would stop with "Unrecognized option").
-
-Some test systems cannot run systemd as the first process (systemd 262 of Fedora 45 does not start
-under Rosetta on a Mac). With --no-init, the checks look at the enabled socket unit on disk, and
-start the helper by hand in place of systemd.
-
-Example: python3 check_installed.py                      all checks
-         python3 check_installed.py --no-init            all checks, without a running systemd
-         python3 check_installed.py --removed [--no-init]  checks that nothing of the package stays
-"""
-
-import json
-import os
-import socket
-import stat
-import subprocess
-import sys
-import time
-
-SOCKET_PATH = "/run/warren-vpn.sock"
+SOCKET_PATH, HELPER = "/run/warren-vpn.sock", "/usr/libexec/warren/warren-vpnd"
 ENABLED_SOCKET = "/etc/systemd/system/sockets.target.wants/warren-vpnd.socket"
 NO_INIT = "--no-init" in sys.argv
-HELPER = "/usr/libexec/warren/warren-vpnd"
 # Only the settings matter here. OpenVPN stops at the certificate, after it read all settings.
-PROFILE = """client
-dev tun
-proto udp
-remote 192.0.2.1 1194
-<ca>
------BEGIN CERTIFICATE-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest
------END CERTIFICATE-----
-</ca>
-<cert>
------BEGIN CERTIFICATE-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest
------END CERTIFICATE-----
-</cert>
-<key>
------BEGIN PRIVATE KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest
------END PRIVATE KEY-----
-</key>
-"""
-
+PEM = "-----BEGIN {0}-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtest\n-----END {0}-----"
+PROFILE = "client\ndev tun\nproto udp\nremote 192.0.2.1 1194\n" + "".join(
+    f"<{tag}>\n{PEM.format(kind)}\n</{tag}>\n" for tag, kind in (("ca", "CERTIFICATE"), ("cert", "CERTIFICATE"), ("key", "PRIVATE KEY")))
+NAME = "Check-Profile"
 
 def run(*command):
-    """Runs a command and gives its output as text. Example: run("systemctl", "is-active", "x")"""
     return subprocess.run(command, capture_output=True, text=True).stdout.strip()
 
-
 def check(condition, message):
-    """Stops all checks with the message when the condition is false."""
+    print(f"{'ok' if condition else 'FAILED'}: {message}")
     if not condition:
-        print(f"FAILED: {message}")
         sys.exit(1)
-    print(f"ok: {message}")
 
-
-def request(message):
-    """Sends one request to the helper and gives the next event."""
+# Sends one request to the helper and gives the next event. Example: request("remove", profile=NAME)
+def request(cmd, **fields):
     with socket.socket(socket.AF_UNIX) as link:
         link.settimeout(20)
         link.connect(SOCKET_PATH)
-        link.sendall((json.dumps(message) + "\n").encode())
+        link.sendall((json.dumps({"cmd": cmd, **fields}) + "\n").encode())
         return json.loads(link.makefile("r").readline())
 
+def wait_for(condition, seconds, step=0.5):
+    deadline = time.time() + seconds
+    while not (result := condition()) and time.time() < deadline:
+        time.sleep(step)
+    return result
 
-def profile_state(profile):
-    """Gives the state of one profile from the helper."""
-    states = request({"cmd": "status"})["profiles"]
-    return next(state for state in states if state["id"] == profile)
-
-
-def start_helper_by_hand():
-    """Starts the helper the way systemd would, for a test system without a running systemd.
-    Without a socket from systemd, the helper makes its own socket. Gives the helper process."""
-    helper = subprocess.Popen([HELPER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    deadline = time.time() + 10
-    while time.time() < deadline and not os.path.exists(SOCKET_PATH):
-        time.sleep(0.2)
-    return helper
-
-
+# Checks the files, the socket, the libraries of the app and the helper with OpenVPN.
 def check_installed():
-    """Checks the files, the socket, the libraries of the app and the helper with OpenVPN."""
     if NO_INIT:
         check(os.path.islink(ENABLED_SOCKET), "the helper socket is enabled (no systemd runs, so only on disk)")
     else:
@@ -105,48 +54,39 @@ def check_installed():
     for legacy in ("/etc/systemd/system/warren-vpnd.socket", "/usr/local/libexec/warren-vpnd"):
         check(not os.path.exists(legacy), f"the old helper file {legacy} is gone")
 
-    if NO_INIT:
-        start_helper_by_hand()
-        check(request({"cmd": "status"})["event"] == "state", "the helper, started by hand, answers a client")
+    if NO_INIT:  # Without a socket from systemd, the helper makes its own socket.
+        subprocess.Popen([HELPER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        wait_for(lambda: os.path.exists(SOCKET_PATH), 10, 0.2)
+        check(request("status")["event"] == "state", "the helper, started by hand, answers a client")
     else:
-        check(request({"cmd": "status"})["event"] == "state", "systemd starts the helper for a client")
+        check(request("status")["event"] == "state", "systemd starts the helper for a client")
         check(run("systemctl", "is-active", "warren-vpnd.service") == "active", "the helper runs as a service")
-    answer = request({"cmd": "import", "name": "Check-Profile", "config": PROFILE})
+    answer = request("import", name=NAME, config=PROFILE)
     check(answer["event"] == "state", f"the helper takes a profile {answer.get('message', '')}")
-    answer = request({"cmd": "connect", "profile": "Check-Profile", "domains": ["corp.example"]})
+    answer = request("connect", profile=NAME, domains=["corp.example"])
     check(answer["event"] == "state", f"the helper starts OpenVPN {answer.get('message', '')}")
-    deadline = time.time() + 20
-    while time.time() < deadline and profile_state("Check-Profile")["status"]["kind"] != "failed":
-        time.sleep(0.5)
-    status = profile_state("Check-Profile")["status"]
-    check(status["kind"] == "failed", "OpenVPN ended (the test system has no VPN server)")
+    failed = lambda: next(p for p in request("status")["profiles"] if p["id"] == NAME)["status"]["kind"] == "failed"
+    check(wait_for(failed, 20), "OpenVPN ended (the test system has no VPN server)")
     # The failure reason is only the last line of the log. An error about a setting is above it.
-    with open("/var/log/warren-vpn/Check-Profile.log") as file:
-        log = file.read()
+    log = pathlib.Path(f"/var/log/warren-vpn/{NAME}.log").read_text()
     print("   OpenVPN log: " + " / ".join(line.strip() for line in log.splitlines()[-4:]))
-    check("Unrecognized option" not in log and "Options error" not in log,
-          "OpenVPN took every setting that the helper gave it")
-    request({"cmd": "disconnect", "profile": "Check-Profile"})
-    request({"cmd": "remove", "profile": "Check-Profile"})
+    check("Unrecognized option" not in log and "Options error" not in log, "OpenVPN took every setting that the helper gave it")
+    request("disconnect", profile=NAME)
+    request("remove", profile=NAME)
 
-
+# Checks that the helper refuses to connect when /etc/resolv.conf skips systemd-resolved.
 def check_dns_refusal():
-    """Checks that the helper refuses to connect when /etc/resolv.conf skips systemd-resolved."""
     os.rename("/etc/resolv.conf", "/etc/resolv.conf.check")
     try:
-        with open("/etc/resolv.conf", "w") as file:
-            file.write("nameserver 192.0.2.53\n")
-        request({"cmd": "import", "name": "Check-Profile", "config": PROFILE})
-        answer = request({"cmd": "connect", "profile": "Check-Profile", "domains": ["corp.example"]})
-        check(answer["event"] == "error" and "systemd-resolved" in answer["message"],
-              "the helper refuses to connect while /etc/resolv.conf skips systemd-resolved")
-        request({"cmd": "remove", "profile": "Check-Profile"})
+        pathlib.Path("/etc/resolv.conf").write_text("nameserver 192.0.2.53\n")
+        request("import", name=NAME, config=PROFILE)
+        answer = request("connect", profile=NAME, domains=["corp.example"])
+        check(answer["event"] == "error" and "systemd-resolved" in answer["message"], "the helper refuses to connect while /etc/resolv.conf skips systemd-resolved")
+        request("remove", profile=NAME)
     finally:
         os.replace("/etc/resolv.conf.check", "/etc/resolv.conf")
 
-
 def check_removed():
-    """Checks that removing the package also removed the helper, its socket and its units."""
     check(not os.path.exists(HELPER), "the helper is gone")
     check(not os.path.exists("/usr/lib/systemd/system/warren-vpnd.socket"), "the helper units are gone")
     if NO_INIT:
@@ -154,7 +94,6 @@ def check_removed():
     else:
         check(not os.path.exists(SOCKET_PATH), "the helper socket is gone")
         check(run("systemctl", "is-active", "warren-vpnd.socket") != "active", "systemd listens no more")
-
 
 if __name__ == "__main__":
     if "--removed" in sys.argv:

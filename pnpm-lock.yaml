@@ -284,9 +284,6 @@ importers:
       wrangler:
         specifier: ^4.168.0
         version: 4.168.0(@cloudflare/workers-types@5.20261125.1)(@types/node@24.19.2)(vitest@5.0.5)
-      zod:
-        specifier: 'catalog:'
-        version: 4.6.7
 
   packages/core:
     devDependencies:

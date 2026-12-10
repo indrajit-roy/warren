@@ -1,59 +1,38 @@
 #!/bin/bash
-# Builds the app and puts the package for this system in dist/, ready for scripts/publish.sh.
-#   macOS: dist/Warren-<version>-mac-arm64.zip
-#   Linux: dist/Warren-<version>-linux-amd64.deb and dist/Warren-<version>-linux-x86_64.rpm
-#          (for teammates, build them with scripts/package_linux.sh)
-# Example: vp run app:package              build, then pack
-#          bash scripts/package.sh --no-build   pack the last build again
+# Builds the app and puts the package for this system in dist/ for scripts/publish.sh: on macOS Warren-<version>-mac-arm64.zip,
+# on Linux Warren-<version>-linux-amd64.deb and -linux-x86_64.rpm (for teammates, use scripts/package_linux.sh).
+# Example: vp run app:package   or   bash scripts/package.sh --no-build   (pack the last build again)
 set -eu
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
+cd "$(dirname "$0")/.."
 RELEASE="apps/desktop/src-tauri/target/release/bundle"
-VERSION="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' apps/desktop/src-tauri/tauri.conf.json)"
-
-if [ "${1:-}" != "--no-build" ]; then
-  pnpm run app:build
-fi
+VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' apps/desktop/src-tauri/tauri.conf.json)"
+[ "${1:-}" = "--no-build" ] || pnpm run app:build
 mkdir -p dist
-
 if [ "$(uname)" = "Linux" ]; then
-  DEB="$RELEASE/deb/Warren_${VERSION}_amd64.deb"
-  RPM="$RELEASE/rpm/Warren-$VERSION-1.x86_64.rpm"
-  for FILE in "$DEB" "$RPM"; do
-    [ -f "$FILE" ] || { echo "no package at $FILE; build it first"; exit 1; }
+  OUTS=("dist/Warren-$VERSION-linux-amd64.deb" "dist/Warren-$VERSION-linux-x86_64.rpm")
+  for PAIR in "deb/Warren_${VERSION}_amd64.deb:${OUTS[0]}" "rpm/Warren-$VERSION-1.x86_64.rpm:${OUTS[1]}"; do
+    [ -f "$RELEASE/${PAIR%%:*}" ] || { echo "no package at $RELEASE/${PAIR%%:*}; build it first"; exit 1; }
+    cp "$RELEASE/${PAIR%%:*}" "${PAIR#*:}"
   done
-  OUT="dist/Warren-$VERSION-linux-amd64.deb"
-  OUT_RPM="dist/Warren-$VERSION-linux-x86_64.rpm"
-  cp "$DEB" "$OUT"
-  cp "$RPM" "$OUT_RPM"
+  PROGRAMS=(apps/desktop/src-tauri/target/release/warren vpn-helper/target/x86_64-unknown-linux-musl/release/warren-vpnd)
 else
-  BUNDLE="$RELEASE/macos/Warren.app"
+  BUNDLE="$RELEASE/macos/Warren.app" OUTS=("dist/Warren-$VERSION-mac-arm64.zip")
   [ -d "$BUNDLE" ] || { echo "no app at $BUNDLE; build it first"; exit 1; }
   # The app must still be whole after the build, or the teammate gets an app that macOS refuses.
   codesign --verify --strict "$BUNDLE"
   ARCHS="$(lipo -archs "$BUNDLE/Contents/MacOS/warren")"
   [ "$ARCHS" = "arm64" ] || { echo "the app is for '$ARCHS'; the site offers it as arm64"; exit 1; }
-  OUT="dist/Warren-$VERSION-mac-arm64.zip"
-  rm -f "$OUT"
-  # ditto keeps the signature and file modes. Finder's Compress can break them.
-  ditto -c -k --keepParent "$BUNDLE" "$OUT"
-  # Unpack the zip once to check that what teammates get still opens.
+  # ditto keeps the signature and file modes (Finder's Compress can break them). Unpack once to check that it still opens.
+  rm -f "${OUTS[0]}"
+  ditto -c -k --keepParent "$BUNDLE" "${OUTS[0]}"
   CHECK="$(mktemp -d)"
   trap 'rm -rf "$CHECK"' EXIT
-  ditto -x -k "$OUT" "$CHECK"
+  ditto -x -k "${OUTS[0]}" "$CHECK"
   codesign --verify --strict "$CHECK/Warren.app"
+  PROGRAMS=("$BUNDLE"/Contents/MacOS/* "$BUNDLE"/Contents/Resources/vpn/*)
 fi
-
 # The build must not show the home folder of the person who built it (scripts/build.sh).
-if [ "$(uname)" = "Linux" ]; then
-  # Both packages hold the same two programs.
-  LEAK="$(strings -n 6 apps/desktop/src-tauri/target/release/warren \
-    vpn-helper/target/x86_64-unknown-linux-musl/release/warren-vpnd | grep -c "$HOME/" || true)"
-else
-  LEAK="$(strings -n 6 "$BUNDLE"/Contents/MacOS/* "$BUNDLE"/Contents/Resources/vpn/* | grep -c "$HOME/" || true)"
-fi
+LEAK="$(strings -n 6 "${PROGRAMS[@]}" | grep -c "$HOME/" || true)"
 [ "$LEAK" = "0" ] || { echo "the build has $LEAK paths with $HOME; build with vp run app:build"; exit 1; }
-
-echo "Made $OUT ($(du -h "$OUT" | cut -f1))"
-if [ -n "${OUT_RPM:-}" ]; then echo "Made $OUT_RPM ($(du -h "$OUT_RPM" | cut -f1))"; fi
+for OUT in "${OUTS[@]}"; do echo "Made $OUT ($(du -h "$OUT" | cut -f1))"; done
 echo "Publish it with: vp run app:publish"

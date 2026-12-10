@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { StyleSheet } from "react-native";
+import { Pressable, StyleSheet } from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -10,23 +10,14 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
-import { switchSpring } from "./motion";
-import { SwitchBody } from "./SwitchBody";
+import { clamp01, colorFade, switchSpring, useGrip, useShownValue } from "./motion";
 import { useColors } from "./theme";
-import { useShownValue } from "./useShownValue";
 
-/** What the switch waits for: nothing, the end of a change, or it shows a failed change. */
 export type SwitchPhase = "idle" | "busy" | "failed";
 
-/**
- * A switch for a change that takes time and can fail, for example a VPN connection.
- * - `phase="busy"`: the knob moves to and fro and the track is amber, until the change ends.
- * - `phase="failed"`: the knob goes back, the switch shakes one time and the track is red for
- *   a moment.
- *
- * @example
- * <AsyncSwitch label="Staging VPN" value={isOn} phase="busy" onColor={colors.upTrack} onChange={toggle} />
- */
+const knobRoom = 36; // 42px track minus 3px padding on each side
+
+// Flat switch for async changes: swings on an amber track while busy, flashes red and shakes on failure.
 export function AsyncSwitch({
   label,
   value,
@@ -40,17 +31,15 @@ export function AsyncSwitch({
   phase: SwitchPhase;
   onColor: string;
   onChange: (value: boolean) => void;
-  /** A stable name for the end-to-end checks. React Native Web gives it as `data-testid`. */
   testID?: string;
 }) {
   const colors = useColors();
   const [shownValue, markPressed] = useShownValue(value);
+  const { grip, pointerProps } = useGrip();
   const position = useSharedValue(shownValue ? 1 : 0);
   const failGlow = useSharedValue(0);
   const shake = useSharedValue(0);
 
-  // Busy: go to the far side and back, again and again. Not busy: settle on the side of the
-  // value, from the place where the knob is at that moment.
   useEffect(() => {
     if (phase !== "busy") {
       position.set(withSpring(shownValue ? 1 : 0, switchSpring));
@@ -88,33 +77,52 @@ export function AsyncSwitch({
     );
   }, [phase, failGlow, shake]);
 
+  const knobStyle = useAnimatedStyle(() => {
+    const travelled = clamp01(position.value);
+    const width = 18 + grip.value * 6 + Math.sin(Math.PI * travelled) * 4;
+    return { width, transform: [{ translateX: travelled * (knobRoom - width) }] };
+  });
+  const shakeStyle = useAnimatedStyle(() => ({ transform: [{ translateX: shake.value }] }));
   const failStyle = useAnimatedStyle(() => ({ opacity: failGlow.value }));
+  const trackColor = phase === "busy" ? colors.warnTrack : shownValue ? onColor : colors.fillStrong;
 
   return (
-    <SwitchBody
-      label={label}
-      checked={value}
-      isBusy={phase === "busy"}
-      trackColor={phase === "busy" ? colors.warnTrack : shownValue ? onColor : colors.fillStrong}
-      position={position}
-      shake={shake}
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={label}
+      aria-checked={value}
+      aria-busy={phase === "busy"}
       testID={testID}
+      hitSlop={6}
+      {...pointerProps}
       onPress={() => {
         markPressed();
         onChange(!value);
       }}
     >
-      {/* The red of a failed change lies over the track and fades out. */}
-      <Animated.View
-        style={[
-          StyleSheet.absoluteFill,
-          styles.failLayer,
-          { backgroundColor: colors.down },
-          failStyle,
-        ]}
-      />
-    </SwitchBody>
+      <Animated.View style={[styles.track, { backgroundColor: trackColor }, colorFade, shakeStyle]}>
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            styles.failLayer,
+            { backgroundColor: colors.down },
+            failStyle,
+          ]}
+        />
+        <Animated.View style={[styles.knob, knobStyle]} />
+      </Animated.View>
+    </Pressable>
   );
 }
 
-const styles = StyleSheet.create({ failLayer: { borderRadius: 12 } });
+const styles = StyleSheet.create({
+  track: { width: 42, height: 24, padding: 3, borderRadius: 12 },
+  failLayer: { borderRadius: 12 },
+  knob: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: "#ffffff",
+    boxShadow: "0 1px 2px rgba(0, 0, 0, 0.25)",
+  },
+});
