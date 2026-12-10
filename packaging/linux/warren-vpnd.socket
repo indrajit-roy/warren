@@ -1,11 +1,9 @@
 [Unit]
 Description=Warren VPN helper socket
-
 [Socket]
 ListenStream=/run/warren-vpn.sock
 # Each user can connect. The helper itself checks that the user is the one at the screen.
 SocketMode=0666
 RemoveOnStop=yes
-
 [Install]
 WantedBy=sockets.target

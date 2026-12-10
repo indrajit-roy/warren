@@ -1,17 +1,10 @@
 import { observer } from "mobx-react-lite";
 import { StyleSheet, Text, TextInput, View } from "react-native";
-import type { VpnProfile } from "@warren/core/vpn-store";
-import { vpnStore } from "@warren/core/vpn-store";
+import { vpnStore, type VpnProfile } from "@warren/core/vpn-store";
 import { Button } from "../../common/Button";
 import { Checkbox } from "../../common/Checkbox";
-import { shared } from "../../common/styles";
+import { shared, useColors } from "../../common/theme";
 
-import { useColors } from "../../common/theme";
-
-/**
- * The domain editor of a profile. It shows only after a press on "Edit". Each domain has a
- * check box that turns it on or off. A domain that the user added can also be removed.
- */
 export const DomainEditor = observer(function DomainEditor({
   profile,
   onDone,
@@ -21,6 +14,8 @@ export const DomainEditor = observer(function DomainEditor({
 }) {
   const colors = useColors();
   const { id } = profile;
+  const submitDomain = () => void vpnStore.addDomain(id, vpnStore.draftFor(id));
+
   return (
     <View style={styles.editor}>
       <View>
@@ -65,14 +60,9 @@ export const DomainEditor = observer(function DomainEditor({
           style={[shared.input, { backgroundColor: colors.fill, color: colors.ink }]}
           value={vpnStore.draftFor(id)}
           onChangeText={(text) => vpnStore.setDraft(id, text)}
-          onSubmitEditing={() => void vpnStore.addDomain(id, vpnStore.draftFor(id))}
+          onSubmitEditing={submitDomain}
         />
-        <Button
-          label="Add"
-          look="fill"
-          testID="vpn-add-domain"
-          onPress={() => void vpnStore.addDomain(id, vpnStore.draftFor(id))}
-        />
+        <Button label="Add" look="fill" testID="vpn-add-domain" onPress={submitDomain} />
       </View>
       <View style={shared.line}>
         <Button

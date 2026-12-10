@@ -1,6 +1,4 @@
-# A small VPN server for the tunnel checks of scripts/check_install_linux.sh. It runs two OpenVPN
-# servers (Test-A and Test-B) and one name server that answers only for the test domains through
-# the tunnels. It needs a kernel with tun (packaging/linux/test/build_tun_kernel.sh).
+# The test VPN server for the tunnel checks of scripts/check_install_linux.sh (needs a kernel with tun).
 FROM docker.io/library/debian:13
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       openvpn dnsmasq openssl iproute2 \

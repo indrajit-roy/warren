@@ -1,138 +1,65 @@
 #!/usr/bin/env python3
-"""Checks the whole app from end to end with no screen (macOS and Linux).
+# Checks the app from end to end with no screen (macOS and Linux): the page loads, the theme changes both
+# ways, the window process ends with the window, and Quit works. Example: python3 scripts/check_app.py
+import pathlib, time
+from _common import CONFIG_DIR, AppSession, pgrep, run
 
-It starts the release app in automation mode, reads and clicks the web page through the
-`eval` channel, and checks that the page loads, the theme in both directions, the window process
-life, and Quit.
-
-Example: python3 scripts/check_app.py
-"""
-
-import json
-import os
-import subprocess
-import sys
-import time
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-if sys.platform.startswith("linux"):
-    # On Linux the .deb holds the same binary that the build leaves here.
-    APP_BINARY = os.path.join(HERE, "../apps/desktop/src-tauri/target/release/warren")
-    THEME_FILE = os.path.expanduser("~/.config/dev.warren.mvp/theme")
-else:
-    APP_BINARY = os.path.join(
-        HERE, "../apps/desktop/src-tauri/target/release/bundle/macos/Warren.app/Contents/MacOS/warren"
-    )
-    THEME_FILE = os.path.expanduser("~/Library/Application Support/dev.warren.mvp/theme")
-# The Expo page marks the parts that the checks use with `testID`, which React Native Web gives
-# as `data-testid`.
+THEME_FILE = pathlib.Path(CONFIG_DIR, "theme")
+# The theme button is off until the page has the theme from the tray process.
 THEME_BUTTON = "document.querySelector('[data-testid=theme-menu]')"
-REPORT_SCRIPT = (
-    "window.__TAURI_INTERNALS__.invoke('report', {text: JSON.stringify({"
-    # The button is off until the page has the theme from the tray process.
-    f"loaded: !!{THEME_BUTTON} && {THEME_BUTTON}.getAttribute('aria-disabled') !== 'true',"
-    "header: document.querySelector('[role=heading]')?.textContent ?? null,"
-    "pageIsDark: matchMedia('(prefers-color-scheme: dark)').matches,"
-    "background: getComputedStyle(document.querySelector('[data-testid=app-page]')).backgroundColor})})"
-)
-OPEN_MENU_SCRIPT = f"{THEME_BUTTON}.click()"
-CHOOSE_LIGHT_SCRIPT = "document.querySelector('[data-testid=\"theme-option:light\"]').click()"
-
-
-def window_process_ids(tray_pid):
-    """Gives the ids of the window processes that the tray process started."""
-    found = subprocess.run(["pgrep", "-P", str(tray_pid)], capture_output=True, text=True).stdout
-    return [int(pid) for pid in found.split()]
-
+PAGE_STATE = (f"{{loaded: !!{THEME_BUTTON} && {THEME_BUTTON}.getAttribute('aria-disabled') !== 'true', header: document.querySelector('[role=heading]')?.textContent ?? null,"
+              "pageIsDark: matchMedia('(prefers-color-scheme: dark)').matches, background: getComputedStyle(document.querySelector('[data-testid=app-page]')).backgroundColor}")
 
 def saved_theme():
-    """Gives the theme that the tray process saved last."""
-    with open(THEME_FILE) as file:
-        return file.read().strip()
-
+    return THEME_FILE.read_text().strip()
 
 def main():
-    """Runs each check in order and stops at the first one that fails."""
-    theme_before = saved_theme() if os.path.exists(THEME_FILE) else None
-    os.makedirs(os.path.dirname(THEME_FILE), exist_ok=True)
-    with open(THEME_FILE, "w") as file:
-        file.write("dark")
-
-    tray = subprocess.Popen(
-        [APP_BINARY],
-        stdin=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env={**os.environ, "WARREN_AUTOMATION": "1"},
-    )
-
-    def send(line, wait_seconds=2):
-        tray.stdin.write(line + "\n")
-        tray.stdin.flush()
-        time.sleep(wait_seconds)
-
-    def page():
-        """Asks the web page for its state and gives it as a dictionary."""
-        send("eval " + REPORT_SCRIPT, 0)
-        # On Linux, GTK and WebKit also write warnings to standard error. The report is the
-        # first line that is a JSON object.
-        while not (line := tray.stderr.readline()).startswith("{"):
-            assert line, "the app ended before the page sent its report"
-        return json.loads(line)
-
+    theme_before = saved_theme() if THEME_FILE.exists() else None
+    THEME_FILE.parent.mkdir(parents=True, exist_ok=True)
+    THEME_FILE.write_text("dark")
     try:
-        time.sleep(8)
-        state = page()
-        print("page at start:", state)
-        assert state["loaded"] and state["header"] == "Warren", "the page must load"
-        assert state["pageIsDark"]
-        dark_background = state["background"]
+        with AppSession() as app:
+            tray = app.process
+            windows = lambda: pgrep(str(tray.pid), "-P")
+            time.sleep(8)
+            print("page at start:", dark := app.report(PAGE_STATE))
+            assert dark["loaded"] and dark["header"] == "Warren", "the page must load"
+            assert dark["pageIsDark"]
 
-        send("eval " + OPEN_MENU_SCRIPT)
-        send("eval " + CHOOSE_LIGHT_SCRIPT)
-        state = page()
-        print("after a choice of Light in the theme menu of the window:", state)
-        assert not state["pageIsDark"]
-        assert state["background"] != dark_background, "the colors must change with the theme"
-        assert saved_theme() == "light", "the tray process must get the theme from the window"
+            app.click(THEME_BUTTON, 2)
+            app.click("document.querySelector('[data-testid=\"theme-option:light\"]')", 2)
+            print("after a choice of Light in the theme menu of the window:", light := app.report(PAGE_STATE))
+            assert not light["pageIsDark"]
+            assert light["background"] != dark["background"], "the colors must change with the theme"
+            assert saved_theme() == "light", "the tray process must get the theme from the window"
 
-        send("theme:dark")
-        state = page()
-        print("after a choice of Dark in the tray menu:", state)
-        assert state["pageIsDark"]
-        assert saved_theme() == "dark"
+            app.send("theme:dark", 2)
+            print("after a choice of Dark in the tray menu:", state := app.report(PAGE_STATE))
+            assert state["pageIsDark"] and saved_theme() == "dark"
 
-        assert len(window_process_ids(tray.pid)) == 1
-        send("close-window", 3)
-        assert window_process_ids(tray.pid) == [], "the window process must end with the window"
-        assert tray.poll() is None, "the tray process must stay alive"
-        print("window closed: window process gone, tray process alive")
+            assert len(windows()) == 1
+            app.send("close-window", 3)
+            assert windows() == [], "the window process must end with the window"
+            assert tray.poll() is None, "the tray process must stay alive"
+            print("window closed: window process gone, tray process alive")
 
-        send("open-window", 6)
-        assert len(window_process_ids(tray.pid)) == 1
-        assert page()["loaded"]
-        send("open-window", 1)
-        assert len(window_process_ids(tray.pid)) == 1, "a second open must reuse the window"
-        print("window opened again: one window process, page loaded")
+            app.send("open-window", 6)
+            assert len(windows()) == 1 and app.report(PAGE_STATE)["loaded"]
+            app.send("open-window", 1)
+            assert len(windows()) == 1, "a second open must reuse the window"
+            print("window opened again: one window process, page loaded")
 
-        window_pids = window_process_ids(tray.pid)
-        send("quit", 3)
-        assert tray.poll() == 0, "the tray process must quit"
-        alive = subprocess.run(
-            ["ps", "-p", ",".join(map(str, window_pids))], capture_output=True, text=True
-        ).stdout.splitlines()[1:]
-        assert not alive, "quit must end the window process too"
-        print("quit: all processes gone")
-        print("ALL CHECKS PASSED")
+            window_pids = windows()
+            app.send("quit", 3)
+            assert tray.poll() == 0, "the tray process must quit"
+            assert not run("ps", "-p", ",".join(map(str, window_pids))).splitlines()[1:], "quit must end the window process too"
+            print("quit: all processes gone")
+            print("ALL CHECKS PASSED")
     finally:
-        if tray.poll() is None:
-            tray.kill()
         if theme_before is None:
-            os.remove(THEME_FILE)
+            THEME_FILE.unlink()
         else:
-            with open(THEME_FILE, "w") as file:
-                file.write(theme_before)
-
+            THEME_FILE.write_text(theme_before)
 
 if __name__ == "__main__":
     main()

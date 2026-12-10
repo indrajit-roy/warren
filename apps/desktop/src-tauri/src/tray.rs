@@ -1,381 +1,202 @@
-//! The tray process. It lives for the whole life of the app and never makes a web view.
-//!
-//! It owns the tray icon, its native menu, and the theme. It starts the window process when the
-//! user opens the window, and that process ends when the window closes.
+//! The tray process. It lives as long as the app, never makes a web view, and owns the tray icon, its
+//! menu and the theme. It starts the window process, which ends when the window closes.
 
-use std::{
-    fs,
-    io::{BufRead, BufReader, Write},
-    path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::Mutex,
-};
+use std::io::{BufRead, BufReader, Write};
+use std::{fs, path::Path, process::Child, process::Command, process::Stdio, sync::Mutex};
 
-use tauri::{
-    AppHandle, Manager, RunEvent, Wry,
-    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
-    tray::TrayIconBuilder,
-};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{AppHandle, Manager, RunEvent, Wry, tray::TrayIconBuilder};
 use vpn_helper::protocol::Status;
 
-use crate::{
-    protocol::{Message, ThemeMode},
-    vpn,
-};
+use crate::{on_main_thread, protocol::Message, protocol::ThemeMode, vpn};
 
 const TRAY_ID: &str = "main";
 const VPN_TOGGLE_PREFIX: &str = "vpn-toggle:";
 const THEME_PREFIX: &str = "theme:";
-
-/// The running window process and the pipe to send it messages.
-struct WindowProcess {
-    child: Child,
-    messages: ChildStdin,
-}
-
-/// State that lives as long as the tray does.
-struct TrayState {
-    theme: Mutex<ThemeMode>,
-    window_process: Mutex<Option<WindowProcess>>,
-}
-
-/// One thing the user can ask the tray process to do.
-/// The tray menu and the automation channel both send these, so they run the same code.
-enum Action {
-    OpenWindow,
-    CloseWindow,
-    SetTheme(ThemeMode),
-    /// Turns the VPN profile with this id on or off.
-    ToggleVpn(String),
-    Quit,
-}
-
-impl Action {
-    /// Reads an action from its text name. Examples: `Action::parse("vpn-toggle:Util-Server")`,
-    /// `Action::parse("theme:system")`.
-    fn parse(name: &str) -> Option<Self> {
-        match name.trim() {
-            "open-window" => Some(Self::OpenWindow),
-            "close-window" => Some(Self::CloseWindow),
-            "quit" => Some(Self::Quit),
-            other => match other.strip_prefix(THEME_PREFIX) {
-                Some(theme) => ThemeMode::parse(theme).map(Self::SetTheme),
-                None => other
-                    .strip_prefix(VPN_TOGGLE_PREFIX)
-                    .map(|profile| Self::ToggleVpn(profile.to_owned())),
-            },
-        }
-    }
-}
-
-/// Runs one action.
-fn perform(app: &AppHandle, action: Action) {
-    match action {
-        Action::OpenWindow => {
-            if let Err(error) = open_window(app) {
-                eprintln!("could not open the window: {error}");
-            }
-        }
-        Action::CloseWindow => {
-            tell_window(app, Message::Close);
-        }
-        Action::SetTheme(theme) => {
-            set_theme(app, theme);
-            tell_window(app, Message::Theme(theme));
-        }
-        Action::ToggleVpn(profile) => vpn::toggle(app, profile),
-        Action::Quit => app.exit(0),
-    }
-}
-
-/// The folder of the app's own files when the app had the name TinyTunl.
+/// The folder of the app's files when the app had the name TinyTunl.
 const OLD_CONFIG_DIR: &str = "dev.tinytunl.mvp";
 
-/// Moves the files of the app from its old folder to `new_dir`, so a person who had TinyTunl
-/// keeps the theme and the domain changes. It does nothing when `new_dir` is there already.
-///
-/// Example: `~/Library/Application Support/dev.tinytunl.mvp` becomes `.../dev.warren.mvp`.
+#[derive(Default)]
+struct TrayState {
+    theme: Mutex<ThemeMode>,
+    /// The running window process. Its standard input is the pipe that sends it messages.
+    window: Mutex<Option<Child>>,
+}
+
+fn state(app: &AppHandle) -> &TrayState {
+    app.state::<TrayState>().inner()
+}
+
+fn dispatch_action(app: &AppHandle, name: &str) {
+    let name = name.trim();
+    if let Some(theme) = name.strip_prefix(THEME_PREFIX).and_then(ThemeMode::parse) {
+        set_theme(app, theme);
+        tell_window(app, Message::Theme(theme));
+    } else if let Some(profile) = name.strip_prefix(VPN_TOGGLE_PREFIX) {
+        vpn::toggle(app, profile.to_owned());
+    } else if name == "open-window" {
+        open_window(app).unwrap_or_else(|error| eprintln!("could not open the window: {error}"));
+    } else if name == "close-window" {
+        tell_window(app, Message::Close);
+    } else if name == "quit" {
+        app.exit(0);
+    }
+}
+
+/// Moves TinyTunl's files to `new_dir`, unless it exists, so a TinyTunl user keeps the theme and domain changes.
 // shortcut: only for people who had TinyTunl, remove when no teammate has it installed.
 fn move_old_config(new_dir: &Path) {
-    let Some(old_dir) = new_dir.parent().map(|parent| parent.join(OLD_CONFIG_DIR)) else {
-        return;
-    };
-    if old_dir.is_dir() && !new_dir.exists() {
-        if let Err(error) = fs::rename(&old_dir, new_dir) {
-            eprintln!("could not move the files of TinyTunl: {error}");
-        }
+    let Some(old_dir) = new_dir.parent().map(|parent| parent.join(OLD_CONFIG_DIR)) else { return };
+    if old_dir.is_dir()
+        && !new_dir.exists()
+        && let Err(error) = fs::rename(&old_dir, new_dir)
+    {
+        eprintln!("could not move the files of TinyTunl: {error}");
     }
 }
 
-/// Gives the file that keeps the theme between launches.
-fn theme_file(app: &AppHandle) -> Option<PathBuf> {
-    app.path()
-        .app_config_dir()
-        .ok()
-        .map(|dir| dir.join("theme"))
-}
-
-/// Gives the saved theme setting. On first launch there is none, so the app follows the system.
-fn load_theme(app: &AppHandle) -> ThemeMode {
-    let saved = theme_file(app).and_then(|path| fs::read_to_string(path).ok());
-    saved
-        .as_deref()
-        .and_then(ThemeMode::parse)
-        .unwrap_or(ThemeMode::System)
-}
-
-/// Makes `theme` the theme setting of the tray menu and saves it. It does not tell the window
-/// process.
+/// Does not tell the window process.
 fn set_theme(app: &AppHandle, theme: ThemeMode) {
-    *app.state::<TrayState>().theme.lock().unwrap() = theme;
+    *state(app).theme.lock().unwrap() = theme;
     app.set_theme(theme.theme());
     refresh_menu(app);
-    if let Some(path) = theme_file(app) {
-        let saved = path
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(&path, theme.to_string()));
-        if let Err(error) = saved {
-            eprintln!("could not save the theme: {error}");
-        }
-    }
+    crate::write_config(app, "theme", &theme.to_string())
+        .unwrap_or_else(|error| eprintln!("could not save the theme: {error}"));
 }
 
-/// Sends a message to the window process. It gives `false` when no window process took it.
+/// Gives `false` when no window process took the message.
 pub fn tell_window(app: &AppHandle, message: Message) -> bool {
-    let state = app.state::<TrayState>();
-    let mut window_process = state.window_process.lock().unwrap();
-    window_process.as_mut().is_some_and(|process| {
-        writeln!(process.messages, "{message}")
-            .and_then(|()| process.messages.flush())
-            .is_ok()
-    })
+    let mut window = state(app).window.lock().unwrap();
+    let pipe = window.as_mut().and_then(|child| child.stdin.as_mut());
+    pipe.is_some_and(|pipe| writeln!(pipe, "{message}").and_then(|()| pipe.flush()).is_ok())
 }
 
-/// True while a window process runs.
 pub fn window_is_open(app: &AppHandle) -> bool {
-    app.state::<TrayState>()
-        .window_process
-        .lock()
-        .unwrap()
-        .is_some()
+    state(app).window.lock().unwrap().is_some()
 }
 
-/// Stops the window process, if there is one, and waits until it is gone.
 fn stop_window_process(app: &AppHandle) {
-    let stopped = app
-        .state::<TrayState>()
-        .window_process
-        .lock()
-        .unwrap()
-        .take();
-    if let Some(mut process) = stopped {
-        let _ = process.child.kill();
-        let _ = process.child.wait();
+    let stopped = state(app).window.lock().unwrap().take();
+    if let Some(mut child) = stopped {
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
-/// Brings the window to the front. It starts the window process if none runs.
 fn open_window(app: &AppHandle) -> std::io::Result<()> {
     if tell_window(app, Message::Focus) {
         return Ok(());
     }
     stop_window_process(app);
-
-    let theme = *app.state::<TrayState>().theme.lock().unwrap();
+    let theme = *state(app).theme.lock().unwrap();
     let mut child = Command::new(std::env::current_exe()?)
         .args(["--window", &theme.to_string()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let child_id = child.id();
-    let messages = child.stdin.take().expect("the pipe was requested above");
-    let replies = child.stdout.take().expect("the pipe was requested above");
-    *app.state::<TrayState>().window_process.lock().unwrap() =
-        Some(WindowProcess { child, messages });
+    let (child_id, replies) = (child.id(), child.stdout.take().expect("the pipe was requested above"));
+    *state(app).window.lock().unwrap() = Some(child);
     // The window shows what is known now, and gets the fresh state when the helper answers.
     tell_window(app, Message::Vpn(vpn::view_json(app)));
     vpn::refresh(app);
-
     let app = app.clone();
     std::thread::spawn(move || {
         for line in BufReader::new(replies).lines().map_while(Result::ok) {
             match Message::parse(&line) {
-                Some(Message::Theme(theme)) => {
-                    let handle = app.clone();
-                    let _ = app.run_on_main_thread(move || set_theme(&handle, theme));
-                }
+                Some(Message::Theme(theme)) => on_main_thread(&app, move |app| set_theme(app, theme)),
                 Some(Message::Vpn(command)) => vpn::handle_command(&app, &command),
                 _ => {}
             }
         }
         // The pipe closed, so the window process ended. Forget it, unless a newer one took its place.
-        let state = app.state::<TrayState>();
-        let mut window_process = state.window_process.lock().unwrap();
-        if window_process
-            .as_ref()
-            .is_some_and(|process| process.child.id() == child_id)
-            && let Some(mut ended) = window_process.take()
-        {
-            let _ = ended.child.wait();
+        let ended = state(&app).window.lock().unwrap().take_if(|child| child.id() == child_id);
+        if let Some(mut ended) = ended {
+            let _ = ended.wait();
         }
-        drop(window_process);
         vpn::close_link_if_idle(&app);
     });
     Ok(())
 }
 
-/// Reads action names from standard input, one for each line, and runs them.
-/// It passes `eval <script>` lines to the window process, and runs `vpn <command>` lines as the
-/// window would send them.
-/// Tests and the memory benchmark use this, so they do not need to click on the screen.
+/// Reads commands from standard input, so tests and the memory benchmark need no clicks.
 fn listen_for_automation(app: AppHandle) {
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-            if let Some(action) = Action::parse(&line) {
-                let handle = app.clone();
-                let _ = app.run_on_main_thread(move || perform(&handle, action));
-                continue;
-            }
             match Message::parse(&line) {
-                Some(script @ Message::Eval(_)) => {
-                    tell_window(&app, script);
-                }
+                Some(script @ Message::Eval(_)) => _ = tell_window(&app, script),
                 Some(Message::Vpn(command)) => vpn::handle_command(&app, &command),
-                _ => {}
+                _ => on_main_thread(&app, move |app| dispatch_action(app, &line)),
             }
         }
     });
 }
 
-/// Makes the tray menu from the current theme setting and VPN state.
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let no_key = None::<&str>;
-    let current_theme = *app.state::<TrayState>().theme.lock().unwrap();
+    let item = |id: &str, label: &str, enabled| MenuItem::with_id(app, id, label, enabled, None::<&str>);
+    let check = |id: &str, label: &str, on| CheckMenuItem::with_id(app, id, label, true, on, None::<&str>);
+    let current_theme = *state(app).theme.lock().unwrap();
     let menu = Menu::new(app)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "open-window",
-        "Open Warren",
-        true,
-        no_key,
-    )?)?;
+    menu.append(&item("open-window", "Open Warren", true)?)?;
     let theme_menu = Submenu::new(app, "Theme", true)?;
-    for (theme, label) in [
-        (ThemeMode::System, "System"),
-        (ThemeMode::Light, "Light"),
-        (ThemeMode::Dark, "Dark"),
-    ] {
-        theme_menu.append(&CheckMenuItem::with_id(
-            app,
-            format!("{THEME_PREFIX}{theme}"),
-            label,
-            true,
-            theme == current_theme,
-            no_key,
-        )?)?;
+    for (theme, label) in [(ThemeMode::System, "System"), (ThemeMode::Light, "Light"), (ThemeMode::Dark, "Dark")] {
+        theme_menu.append(&check(&format!("{THEME_PREFIX}{theme}"), label, theme == current_theme)?)?;
     }
     menu.append(&theme_menu)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-
     let (problem, profiles) = vpn::menu_entries(app);
     for (id, status) in &profiles {
-        let label = match status {
-            Status::Off => format!("VPN: {id}"),
-            Status::Connecting => format!("VPN: {id} (connecting…)"),
-            Status::Connected => format!("VPN: {id} (connected)"),
-            Status::Failed { .. } => format!("VPN: {id} (failed)"),
+        let note = match status {
+            Status::Off => "",
+            Status::Connecting => " (connecting…)",
+            Status::Connected => " (connected)",
+            Status::Failed { .. } => " (failed)",
         };
-        let item_id = format!("{VPN_TOGGLE_PREFIX}{id}");
-        menu.append(&CheckMenuItem::with_id(
-            app,
-            item_id,
-            label,
-            true,
-            status.is_active(),
-            no_key,
-        )?)?;
+        menu.append(&check(&format!("{VPN_TOGGLE_PREFIX}{id}"), &format!("VPN: {id}{note}"), status.is_active())?)?;
     }
     if profiles.is_empty() {
-        let note =
-            problem.unwrap_or_else(|| "VPN: no profiles. Import one in the window.".to_owned());
-        menu.append(&MenuItem::with_id(app, "vpn-note", note, false, no_key)?)?;
+        let note = problem.as_deref().unwrap_or("VPN: no profiles. Import one in the window.");
+        menu.append(&item("vpn-note", note, false)?)?;
     }
-
     menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "quit",
-        "Quit Warren",
-        true,
-        no_key,
-    )?)?;
+    menu.append(&item("quit", "Quit Warren", true)?)?;
     Ok(menu)
 }
 
-/// Shows the current theme and VPN state in the tray menu.
 pub fn refresh_menu(app: &AppHandle) {
-    let Some(tray) = app.tray_by_id(TRAY_ID) else {
-        return;
-    };
-    match build_menu(app) {
-        Ok(menu) => {
-            let _ = tray.set_menu(Some(menu));
-        }
-        Err(error) => eprintln!("could not make the tray menu: {error}"),
+    let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
+    if let Err(error) = build_menu(app).and_then(|menu| tray.set_menu(Some(menu))) {
+        eprintln!("could not make the tray menu: {error}");
     }
 }
 
-/// Makes the tray icon. `refresh_menu` gives it its menu.
-///
-/// The icon is a black glyph that fills its whole image (`icons/tray.png`, made from
-/// `icons/tray.svg`). As a template image, macOS sizes it to the menu bar and colors it to match
-/// light and dark menu bars, like the system icons. The full app icon would look small there,
-/// because its tile has a margin and the mark sits inside the tile.
-///
-/// Linux has no template images. The GNOME top bar is dark in light and dark mode, so Linux gets
-/// a white glyph (`icons/tray-linux.png`, made from `icons/tray-linux.svg`).
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    #[cfg(target_os = "macos")]
-    let icon = tauri::include_image!("icons/tray.png");
-    #[cfg(not(target_os = "macos"))]
-    let icon = tauri::include_image!("icons/tray-linux.png");
-    TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
-        .icon_as_template(true)
-        .tooltip("Warren")
-        .on_menu_event(|app, event| {
-            if let Some(action) = Action::parse(event.id.as_ref()) {
-                perform(app, action);
-            }
-        })
-        .build(app)?;
-    Ok(())
-}
-
-/// Runs the tray process until the user quits. With `open_at_start` it also opens the window.
 pub fn run(context: tauri::Context, open_at_start: bool) {
     let app = tauri::Builder::default()
         .setup(move |app| {
             let handle = app.handle();
             #[cfg(target_os = "macos")]
             handle.set_activation_policy(tauri::ActivationPolicy::Accessory)?;
-
-            app.manage(TrayState {
-                theme: Mutex::new(ThemeMode::System),
-                window_process: Mutex::new(None),
-            });
+            app.manage(TrayState::default());
             // Before anything reads the saved files.
             if let Ok(config_dir) = handle.path().app_config_dir() {
                 move_old_config(&config_dir);
             }
             app.manage(vpn::load(handle));
-            build_tray(handle)?;
-            set_theme(handle, load_theme(handle));
-            // One question at start, so the menu lists the profiles. The link closes again when
-            // no tunnel runs.
+            // macOS: a black template glyph that the system colours for the menu bar. Linux has no
+            // template images and the GNOME top bar is dark in both modes, so it gets a white glyph.
+            #[cfg(target_os = "macos")]
+            let icon = tauri::include_image!("icons/tray.png");
+            #[cfg(not(target_os = "macos"))]
+            let icon = tauri::include_image!("icons/tray-linux.png");
+            TrayIconBuilder::with_id(TRAY_ID)
+                .icon(icon)
+                .icon_as_template(true)
+                .tooltip("Warren")
+                .on_menu_event(|app, event| dispatch_action(app, event.id.as_ref()))
+                .build(handle)?;
+            let saved_theme = crate::read_config(handle, "theme");
+            set_theme(handle, saved_theme.as_deref().and_then(ThemeMode::parse).unwrap_or_default());
+            // One question at start, so the menu lists the profiles. The link closes when no tunnel runs.
             vpn::refresh(handle);
-
             if std::env::var_os("WARREN_AUTOMATION").is_some() {
                 listen_for_automation(handle.clone());
             }
@@ -386,13 +207,10 @@ pub fn run(context: tauri::Context, open_at_start: bool) {
         })
         .build(context)
         .expect("failed to build the tray process");
-
     app.run(|app, event| match event {
-        // This process has no windows, so "the last window closed" must never stop it.
-        // Only Quit, which gives an exit code, stops the app.
-        RunEvent::ExitRequested {
-            code: None, api, ..
-        } => api.prevent_exit(),
+        // This process has no windows, so "the last window closed" must never stop it. Only Quit,
+        // which gives an exit code, stops the app.
+        RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
         RunEvent::Exit => {
             vpn::disconnect_all(app);
             stop_window_process(app);
@@ -411,17 +229,14 @@ mod tests {
         let (old_dir, new_dir) = (parent.join(OLD_CONFIG_DIR), parent.join("dev.warren.mvp"));
         fs::create_dir_all(&old_dir).unwrap();
         fs::write(old_dir.join("theme"), "dark").unwrap();
-
         move_old_config(&new_dir);
         assert_eq!(fs::read_to_string(new_dir.join("theme")).unwrap(), "dark");
         assert!(!old_dir.exists(), "the old folder is gone after the move");
-
         // A person starts the old app again, so both folders are there. The new files must stay.
         fs::create_dir_all(&old_dir).unwrap();
         fs::write(old_dir.join("theme"), "light").unwrap();
         move_old_config(&new_dir);
         assert_eq!(fs::read_to_string(new_dir.join("theme")).unwrap(), "dark");
-
         fs::remove_dir_all(&parent).unwrap();
     }
 }

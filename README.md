@@ -270,8 +270,8 @@ Notes:
   names work.
 - **Fonts in the Expo page.** React Native Web's own font list starts with Mac and Windows fonts, so
   Linux fell back to Nimbus Sans, and labels sat too high in their buttons. The Expo text styles
-  use `uiFont` (`apps/expo/src/common/styles.ts`), which starts with `system-ui`: San Francisco on
-  macOS, the GNOME font on Linux. The theme icon is drawn (`ThemeIcon.tsx`), because the "◐"
+  use `uiFont` (`apps/expo/src/common/theme.ts`), which starts with `system-ui`: San Francisco on
+  macOS, the GNOME font on Linux. The theme icon is drawn (`ThemeMenu.tsx`), because the "◐"
   character came from a fallback font on Linux and was cut in half.
 - **Tray icon on GNOME.** GNOME shows tray icons only with the AppIndicator extension. Ubuntu has it
   on by default. On Fedora, the `.rpm` brings the extension when GNOME is installed, and the

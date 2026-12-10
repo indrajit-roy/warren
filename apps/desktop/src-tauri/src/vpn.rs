@@ -1,299 +1,202 @@
-//! The tray process side of the VPN.
-//!
-//! It owns the VPN settings: the company's domain list and the user's changes to it. It also owns
-//! the link to the root helper, which runs the tunnels. The tray menu and the window both read
-//! the VPN state from here.
+//! The tray process side of the VPN. It owns the company domain lists, the user's changes to them,
+//! and the link to the root helper that runs the tunnels. The tray menu and the window read it.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    fs,
-    io::{BufRead, BufReader, Write},
-    net::{Ipv4Addr, Shutdown},
-    os::unix::net::UnixStream,
-    path::PathBuf,
-    process::{Command as Process, Stdio},
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
-    time::{Duration, Instant},
-};
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, BufReader, Write};
+use std::sync::{Mutex, MutexGuard, OnceLock, atomic::AtomicBool, atomic::AtomicU64, atomic::Ordering::Relaxed};
+use std::time::{Duration, Instant};
+use std::{net::Shutdown, os::unix::net::UnixStream, process::Command as Process, process::Stdio};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
-use vpn_helper::{
-    net::parse_domain,
-    profile::{profile_id, validate},
-    protocol::{Event, ProfileState, Request, SOCKET_PATH, Status},
-};
+use vpn_helper::net::parse_domain;
+use vpn_helper::profile::{profile_id, validate};
+use vpn_helper::protocol::{Event, ProfileState, Request, SOCKET_PATH, Status, json_line};
 
 use crate::{protocol::Message, tray};
+#[cfg(target_os = "macos")]
+use std::{fs, path::Path};
 
-/// The VPN state of the tray process.
+const OVERRIDES_FILE: &str = "vpn-overrides.json";
+// macOS installs the helper at the first import. The Linux package enables the socket (Silverblue:
+// after a restart).
+#[cfg(target_os = "macos")]
+const HELPER_MISSING: &str = "The VPN is not set up. Import a profile in the window to set it up.";
+#[cfg(target_os = "linux")]
+const HELPER_MISSING: &str = "The VPN helper does not run. Restart the computer, or run: \
+    sudo systemctl enable --now warren-vpnd.socket";
+
 #[derive(Default)]
 pub struct Vpn {
-    /// The open socket to the helper. It is open only while a tunnel runs or the window is open,
-    /// so the helper can stop when nobody needs it.
+    /// Open only while a tunnel runs or the window is open, so the helper can stop when not needed.
     link: Mutex<Option<UnixStream>>,
     /// Counts the links, so the reader of an old link does not close a newer one.
     link_number: AtomicU64,
-    /// Requests that have no answer yet. The link must stay open until they have one.
-    unanswered: AtomicU64,
-    profiles: Mutex<Vec<ProfileState>>,
-    error: Mutex<Option<String>>,
-    overrides: Mutex<HashMap<String, ProfileOverrides>>,
-    /// True while the install of the helper runs, so a second click does not start a second one.
+    /// One lock, so a reader never sees the profiles of one moment with the error of another.
+    data: Mutex<VpnData>,
+    /// True while the helper install or a link download runs, so a second click does not start another.
     #[cfg(target_os = "macos")]
     installing: AtomicBool,
-    /// True while the download of the profiles of a link runs.
     importing: AtomicBool,
 }
 
-/// The user's changes to the company domain list of one profile.
-#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
-struct ProfileOverrides {
-    /// Domains that the user added.
-    #[serde(default)]
-    added: Vec<String>,
-    /// Domains that the user turned off: company domains, or domains that the user added.
-    #[serde(default)]
-    disabled: Vec<String>,
-}
-
-#[derive(Serialize, Debug, PartialEq, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
-enum Source {
-    Company,
-    User,
-}
-
-/// One line of the domain list that the window shows.
-#[derive(Serialize, Debug, PartialEq, Clone)]
-struct DomainEntry {
-    domain: String,
-    source: Source,
-    enabled: bool,
-}
-
-/// What the window shows for one profile.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ProfileView {
-    id: String,
-    status: Status,
-    dns_servers: Vec<Ipv4Addr>,
-    skipped_routes: Vec<String>,
-    domains: Vec<DomainEntry>,
-}
-
-/// The full VPN view. The tray process sends it to the window as one line of JSON.
-#[derive(Serialize)]
-struct View {
+#[derive(Default)]
+struct VpnData {
+    profiles: Vec<ProfileState>,
     error: Option<String>,
-    /// True while the download of the profiles of a link runs.
-    importing: bool,
-    profiles: Vec<ProfileView>,
+    overrides: HashMap<String, ProfileOverrides>,
+    /// Requests with no answer yet. The link must stay open until they have one.
+    unanswered: u64,
 }
 
-/// A command from the window. Example: `{"cmd":"connect","profile":"Util-Server"}`
+/// The user's changes to the company domain list of one profile. `disabled` can have both kinds.
+#[rustfmt::skip]
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+struct ProfileOverrides { added: Vec<String>, disabled: Vec<String> }
+
+#[rustfmt::skip]
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "lowercase")]
+enum Source { Company, User }
+
+#[rustfmt::skip]
+#[derive(Serialize)]
+struct DomainEntry { domain: String, source: Source, enabled: bool }
+
+/// A command from the window. Example: `{"cmd":"import_link","link":"pritunl://vpn.example.com/ku/AbCd"}`.
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum Command {
-    Connect {
-        profile: String,
-    },
-    Disconnect {
-        profile: String,
-    },
-    Import {
-        name: String,
-        config: String,
-    },
-    /// Imports each profile of a Pritunl link, for example `pritunl://vpn.example.com/ku/AbCd`.
-    ImportLink {
-        link: String,
-    },
-    Remove {
-        profile: String,
-    },
-    /// Replaces the user's changes for one profile.
-    SetOverrides {
-        profile: String,
-        added: Vec<String>,
-        disabled: Vec<String>,
-    },
+    Connect { profile: String },
+    Disconnect { profile: String },
+    Import { name: String, config: String },
+    ImportLink { link: String },
+    Remove { profile: String },
+    SetOverrides { profile: String, added: Vec<String>, disabled: Vec<String> },
 }
 
-/// Gives the company's domain list for each profile.
-// shortcut: reads a mock file that is built into the app; in production, replace the body with a
-// call to the control plane server.
+// shortcut: reads a mock file built into the app; in production, call the control plane server.
 fn fetch_company_domains() -> HashMap<String, Vec<String>> {
+    #[rustfmt::skip]
     #[derive(Deserialize)]
-    struct CompanyConfig {
-        profiles: HashMap<String, CompanyProfile>,
-    }
+    struct Mock { profiles: HashMap<String, MockProfile> }
+    #[rustfmt::skip]
     #[derive(Deserialize)]
-    struct CompanyProfile {
-        domains: Vec<String>,
-    }
-    let config: CompanyConfig = serde_json::from_str(include_str!("../mock/vpn-domains.json"))
-        .expect("the mock file is part of the program and is valid");
-    config
-        .profiles
-        .into_iter()
-        .map(|(id, profile)| (id, profile.domains))
-        .collect()
+    struct MockProfile { #[serde(default)] domains: Vec<String> }
+    let mock: Mock = serde_json::from_str(include_str!("../mock/vpn-domains.json")).expect("the mock is valid");
+    mock.profiles.into_iter().map(|(id, profile)| (id, profile.domains)).collect()
 }
 
-/// Gives the domain list to show: the company list with the user's changes on top.
-/// A new company list keeps the user's changes, because only the difference is saved.
+fn company_domains(profile: &str) -> &'static [String] {
+    static DOMAINS: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
+    DOMAINS.get_or_init(fetch_company_domains).get(profile).map_or(&[], Vec::as_slice)
+}
+
+/// Gives the company list with the user's changes on top. A new company list keeps the changes.
 fn domain_entries(company: &[String], overrides: &ProfileOverrides) -> Vec<DomainEntry> {
-    let company_entries = company.iter().map(|domain| DomainEntry {
+    let entry = |domain: &String, source| DomainEntry {
         domain: domain.clone(),
-        source: Source::Company,
+        source,
         enabled: !overrides.disabled.contains(domain),
-    });
-    let user_entries = overrides
-        .added
-        .iter()
-        .filter(|domain| !company.contains(domain))
-        .map(|domain| DomainEntry {
-            domain: domain.clone(),
-            source: Source::User,
-            enabled: !overrides.disabled.contains(domain),
-        });
-    company_entries.chain(user_entries).collect()
+    };
+    let user_domains = overrides.added.iter().filter(|domain| !company.contains(domain));
+    let company_entries = company.iter().map(|domain| entry(domain, Source::Company));
+    company_entries.chain(user_domains.map(|domain| entry(domain, Source::User))).collect()
 }
 
-fn overrides_file(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_config_dir().ok()?;
-    Some(dir.join("vpn-overrides.json"))
-}
+impl VpnData {
+    fn entries(&self, profile: &str) -> Vec<DomainEntry> {
+        domain_entries(company_domains(profile), self.overrides.get(profile).unwrap_or(&ProfileOverrides::default()))
+    }
 
-/// Makes the VPN state and reads the user's saved changes.
-pub fn load(app: &AppHandle) -> Vpn {
-    let saved = overrides_file(app)
-        .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
-    Vpn {
-        overrides: Mutex::new(saved),
-        ..Vpn::default()
+    fn domains_in_use(&self, profile: &str) -> Vec<String> {
+        self.entries(profile).into_iter().filter(|entry| entry.enabled).map(|entry| entry.domain).collect()
+    }
+
+    /// The ids of the profiles whose tunnel starts or runs.
+    fn active(&self) -> impl Iterator<Item = &str> {
+        self.profiles.iter().filter(|profile| profile.status.is_active()).map(|profile| profile.id.as_str())
     }
 }
 
-/// Gives the domain list of one profile as the window shows it.
-fn entries_for(app: &AppHandle, profile: &str) -> Vec<DomainEntry> {
-    let company = fetch_company_domains().remove(profile).unwrap_or_default();
-    let vpn = app.state::<Vpn>();
-    let overrides = vpn.overrides.lock().unwrap();
-    domain_entries(
-        &company,
-        &overrides.get(profile).cloned().unwrap_or_default(),
-    )
+impl Vpn {
+    /// Gives `true` when a link was open.
+    fn close_link(&self) -> bool {
+        let link = self.link.lock().unwrap().take();
+        link.map(|link| link.shutdown(Shutdown::Both)).is_some()
+    }
 }
 
-/// Gives the domains that the DNS rule of a profile must have.
-fn domains_in_use(app: &AppHandle, profile: &str) -> Vec<String> {
-    entries_for(app, profile)
-        .into_iter()
-        .filter(|entry| entry.enabled)
-        .map(|entry| entry.domain)
-        .collect()
+/// Drop the guard before a call that locks the data again, such as `publish`.
+fn lock_data(app: &AppHandle) -> MutexGuard<'_, VpnData> {
+    app.state::<Vpn>().inner().data.lock().unwrap()
 }
 
-/// Gives the VPN view as one line of JSON.
+pub fn load(app: &AppHandle) -> Vpn {
+    let saved = crate::read_config(app, OVERRIDES_FILE).and_then(|text| serde_json::from_str(&text).ok());
+    Vpn { data: Mutex::new(VpnData { overrides: saved.unwrap_or_default(), ..VpnData::default() }), ..Vpn::default() }
+}
+
 pub fn view_json(app: &AppHandle) -> String {
-    let vpn = app.state::<Vpn>();
-    let profiles = vpn.profiles.lock().unwrap().clone();
-    let view = View {
-        error: vpn.error.lock().unwrap().clone(),
-        importing: vpn.importing.load(Ordering::Relaxed),
-        profiles: profiles
-            .into_iter()
-            .map(|profile| ProfileView {
-                domains: entries_for(app, &profile.id),
-                id: profile.id,
-                status: profile.status,
-                dns_servers: profile.dns_servers,
-                skipped_routes: profile.skipped_routes,
-            })
-            .collect(),
+    let importing = app.state::<Vpn>().importing.load(Relaxed);
+    let data = lock_data(app);
+    let view = |ProfileState { id, status, dns_servers, skipped_routes, .. }: &ProfileState| {
+        json!({ "id": id, "status": status, "dnsServers": dns_servers, "skippedRoutes": skipped_routes,
+            "domains": data.entries(id) })
     };
-    serde_json::to_string(&view).expect("the view has only strings and lists")
+    let profiles: Vec<Value> = data.profiles.iter().map(view).collect();
+    json!({ "error": data.error, "importing": importing, "profiles": profiles }).to_string()
 }
 
-/// Gives what the tray menu shows: a problem, if there is one, and the status of each profile.
 pub fn menu_entries(app: &AppHandle) -> (Option<String>, Vec<(String, Status)>) {
-    let vpn = app.state::<Vpn>();
-    let profiles = vpn.profiles.lock().unwrap();
-    (
-        vpn.error.lock().unwrap().clone(),
-        profiles
-            .iter()
-            .map(|profile| (profile.id.clone(), profile.status.clone()))
-            .collect(),
-    )
+    let data = lock_data(app);
+    let profiles = data.profiles.iter().map(|profile| (profile.id.clone(), profile.status.clone()));
+    (data.error.clone(), profiles.collect())
 }
 
 /// Shows the current VPN state in the tray menu and in the window.
 fn publish(app: &AppHandle) {
     tray::tell_window(app, Message::Vpn(view_json(app)));
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || tray::refresh_menu(&handle));
+    crate::on_main_thread(app, tray::refresh_menu);
 }
 
 fn show_error(app: &AppHandle, message: String) {
-    *app.state::<Vpn>().error.lock().unwrap() = Some(message);
+    lock_data(app).error = Some(message);
     publish(app);
 }
 
-fn has_active_tunnel(app: &AppHandle) -> bool {
-    let vpn = app.state::<Vpn>();
-    let profiles = vpn.profiles.lock().unwrap();
-    profiles.iter().any(|profile| profile.status.is_active())
-}
-
-/// Closes the link to the helper when nobody needs it: no tunnel runs, the window is closed, and
-/// each request has its answer. The helper stops by itself some seconds later.
+/// Closes the link when no tunnel runs, the window is closed and each request has its answer. The
+/// helper stops by itself some seconds later.
 pub fn close_link_if_idle(app: &AppHandle) {
-    let vpn = app.state::<Vpn>();
-    if has_active_tunnel(app)
-        || tray::window_is_open(app)
-        || vpn.unanswered.load(Ordering::Relaxed) > 0
-    {
-        return;
-    }
-    if let Some(link) = vpn.link.lock().unwrap().take() {
-        let _ = link.shutdown(Shutdown::Both);
+    let busy = {
+        let data = lock_data(app);
+        data.active().next().is_some() || data.unanswered > 0
+    };
+    if !busy && !tray::window_is_open(app) {
+        app.state::<Vpn>().close_link();
     }
 }
 
-/// Reads the events of one link until the helper or the tray process closes it.
 fn read_events(app: AppHandle, link: UnixStream, link_number: u64) {
+    let vpn = app.state::<Vpn>();
     for line in BufReader::new(link).lines().map_while(Result::ok) {
-        let vpn = app.state::<Vpn>();
+        let mut data = lock_data(&app);
         match serde_json::from_str(&line) {
-            Ok(Event::State { profiles }) => {
-                *vpn.profiles.lock().unwrap() = profiles;
-                *vpn.error.lock().unwrap() = None;
-            }
-            Ok(Event::Error { message }) => *vpn.error.lock().unwrap() = Some(message),
+            Ok(Event::State { profiles }) => (data.profiles, data.error) = (profiles, None),
+            Ok(Event::Error { message }) => data.error = Some(message),
             Ok(Event::Ok) | Err(_) => continue,
         }
         // The helper sends one event for each request, and more when a tunnel changes by itself.
-        let _ = vpn
-            .unanswered
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-                count.checked_sub(1)
-            });
+        data.unanswered = data.unanswered.saturating_sub(1);
+        drop(data);
         publish(&app);
         close_link_if_idle(&app);
     }
-    let vpn = app.state::<Vpn>();
-    if vpn.link_number.load(Ordering::Relaxed) == link_number {
-        let helper_went_away = vpn.link.lock().unwrap().take().is_some();
-        vpn.unanswered.store(0, Ordering::Relaxed);
+    if vpn.link_number.load(Relaxed) == link_number {
+        let helper_went_away = vpn.close_link();
+        lock_data(&app).unanswered = 0;
         // A new helper removes the tunnels of the old one, so ask it for the true state.
         if helper_went_away {
             refresh(&app);
@@ -301,249 +204,140 @@ fn read_events(app: AppHandle, link: UnixStream, link_number: u64) {
     }
 }
 
-/// The error when the helper's socket is missing. On macOS the app installs the helper at the
-/// first import. On Linux the package enables the socket. On Fedora Silverblue it comes after a
-/// restart.
-#[cfg(target_os = "macos")]
-const HELPER_MISSING: &str = "The VPN is not set up. Import a profile in the window to set it up.";
-#[cfg(target_os = "linux")]
-const HELPER_MISSING: &str = "The VPN helper does not run. Restart the computer, or run: \
-    sudo systemctl enable --now warren-vpnd.socket";
-
-/// Sends one request to the helper. It opens the link first if it is closed.
+/// Opens the link first if it is closed.
 fn send(app: &AppHandle, request: &Request) {
     let vpn = app.state::<Vpn>();
-    let mut line = serde_json::to_string(request).expect("requests have only strings and lists");
-    line.push('\n');
-
     let mut link = vpn.link.lock().unwrap();
     if link.is_none() {
-        let opened =
-            UnixStream::connect(SOCKET_PATH).and_then(|stream| Ok((stream.try_clone()?, stream)));
+        let opened = UnixStream::connect(SOCKET_PATH).and_then(|stream| Ok((stream.try_clone()?, stream)));
         let Ok((for_reading, stream)) = opened else {
             drop(link);
             return show_error(app, HELPER_MISSING.to_owned());
         };
-        let link_number = vpn.link_number.fetch_add(1, Ordering::Relaxed) + 1;
-        let handle = app.clone();
+        let (handle, link_number) = (app.clone(), vpn.link_number.fetch_add(1, Relaxed) + 1);
         std::thread::spawn(move || read_events(handle, for_reading, link_number));
         *link = Some(stream);
     }
-    vpn.unanswered.fetch_add(1, Ordering::Relaxed);
-    let sent = link
-        .as_mut()
-        .is_some_and(|stream| stream.write_all(line.as_bytes()).is_ok());
-    if !sent {
+    lock_data(app).unanswered += 1;
+    if !link.as_mut().is_some_and(|stream| stream.write_all(json_line(request).as_bytes()).is_ok()) {
         link.take();
         drop(link);
-        show_error(
-            app,
-            "The link to the VPN helper broke. Try again.".to_owned(),
-        );
+        show_error(app, "The link to the VPN helper broke. Try again.".to_owned());
     }
 }
 
-/// The helper install of the app. On macOS the app installs its own helper and OpenVPN at the
-/// first use of the VPN. On Linux the package installs the helper (packaging/linux), so the app
-/// installs nothing.
+/// macOS: AppleScript that shows the admin password dialog and runs its first argument with bash.
 #[cfg(target_os = "macos")]
-mod install {
-    use std::{
-        fs,
-        io::Read,
-        net::Shutdown,
-        path::{Path, PathBuf},
-        process::Command as Process,
-        sync::atomic::Ordering,
-    };
+const RUN_AS_ADMIN: &str = r#"do shell script "/bin/bash " & quoted form of item 1 of arguments with prompt "Warren needs to install its VPN helper." with administrator privileges"#;
 
-    use tauri::{AppHandle, Manager};
-    use vpn_helper::protocol::SOCKET_PATH;
+/// True when both files exist and have the same content. It checks the length first, as they are big.
+#[cfg(target_os = "macos")]
+fn same_content(first: &Path, second: &Path) -> bool {
+    let length = |path| fs::metadata(path).map(|metadata| metadata.len()).ok();
+    length(first).is_some_and(|size| length(second) == Some(size))
+        && matches!((fs::read(first), fs::read(second)), (Ok(a), Ok(b)) if a == b)
+}
 
-    use super::{Vpn, show_error};
-
-    const INSTALLED_HELPER: &str = "/Library/PrivilegedHelperTools/dev.warren.vpnd";
-    const INSTALLED_OPENVPN: &str = "/Library/Application Support/Warren/bin/openvpn";
-
-    /// True when the two files exist and have the same content.
-    pub(super) fn same_content(first: &Path, second: &Path) -> bool {
-        let (Ok(mut first), Ok(mut second)) = (fs::File::open(first), fs::File::open(second))
-        else {
-            return false;
-        };
-        let same_length = matches!(
-            (first.metadata(), second.metadata()),
-            (Ok(first), Ok(second)) if first.len() == second.len()
-        );
-        let (mut first_part, mut second_part) = ([0; 64 * 1024], [0; 64 * 1024]);
-        same_length
-            && loop {
-                match (first.read(&mut first_part), second.read(&mut second_part)) {
-                    (Ok(0), Ok(0)) => break true,
-                    (Ok(length), Ok(other)) if length == other => {
-                        if first_part[..length] != second_part[..length] {
-                            break false;
-                        }
-                    }
-                    _ => break false,
-                }
-            }
-    }
-
-    /// Gives the folder in the app bundle that has the helper, OpenVPN and the install script.
-    /// It gives `None` for a run with no bundle (a developer run), and then nothing is installed.
-    fn bundled_vpn_parts(app: &AppHandle) -> Option<PathBuf> {
-        let parts = app.path().resource_dir().ok()?.join("vpn");
-        parts
-            .join("install_vpn_helper.sh")
-            .is_file()
-            .then_some(parts)
-    }
-
-    /// True when the installed helper and OpenVPN are the ones that this app version ships.
-    fn helper_is_current(parts: &Path) -> bool {
-        Path::new(SOCKET_PATH).exists()
-            && same_content(&parts.join("warren-vpnd"), Path::new(INSTALLED_HELPER))
-            && same_content(&parts.join("openvpn"), Path::new(INSTALLED_OPENVPN))
-    }
-
-    /// Installs the helper from the app bundle. macOS shows its admin password dialog for this.
-    fn install_helper(parts: &Path) -> Result<(), String> {
-        // shortcut: root runs a script from the app bundle, which the user can change; replace with the
-        // system's helper registration when the app has an Apple developer signature.
-        let output = Process::new("/usr/bin/osascript")
-        .args([
-            "-e",
-            "on run arguments",
-            "-e",
-            r#"do shell script "/bin/bash " & quoted form of item 1 of arguments with prompt "Warren needs to install its VPN helper." with administrator privileges"#,
-            "-e",
-            "end run",
-        ])
+#[cfg(target_os = "macos")]
+fn install_helper(parts: &Path) -> Result<(), String> {
+    // shortcut: root runs a script from the app bundle, which the user can change; replace with the
+    // system's helper registration when the app has an Apple developer signature.
+    let output = Process::new("/usr/bin/osascript")
+        .args(["-e", "on run arguments", "-e", RUN_AS_ADMIN, "-e", "end run"])
         .arg(parts.join("install_vpn_helper.sh"))
         .output()
         .map_err(|error| format!("Could not start the install of the VPN helper: {error}"))?;
-        if output.status.success() {
-            Ok(())
-        } else {
-            let reason = String::from_utf8_lossy(&output.stderr);
-            Err(format!(
-                "The VPN helper was not installed: {}",
-                reason.lines().last().unwrap_or("no reason given").trim()
-            ))
-        }
-    }
-
-    /// Runs a VPN action that needs the helper. It first installs the helper when it is missing or
-    /// from an older app version. The install waits for the user, so it runs off the main thread.
-    pub(super) fn with_helper(app: &AppHandle, action: impl FnOnce(&AppHandle) + Send + 'static) {
-        let Some(parts) = bundled_vpn_parts(app).filter(|parts| !helper_is_current(parts)) else {
-            return action(app);
-        };
-        if app.state::<Vpn>().installing.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        let app = app.clone();
-        std::thread::spawn(move || {
-            let installed = install_helper(&parts);
-            let vpn = app.state::<Vpn>();
-            vpn.installing.store(false, Ordering::Relaxed);
-            match installed {
-                Ok(()) => {
-                    // The old helper is gone, and a link to it is dead.
-                    if let Some(link) = vpn.link.lock().unwrap().take() {
-                        let _ = link.shutdown(Shutdown::Both);
-                    }
-                    *vpn.error.lock().unwrap() = None;
-                    action(&app);
-                }
-                Err(problem) => show_error(&app, problem),
-            }
-        });
-    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let reason = stderr.lines().last().unwrap_or("no reason given").trim();
+    if output.status.success() { Ok(()) } else { Err(format!("The VPN helper was not installed: {reason}")) }
 }
 
-/// Runs a VPN action that needs the helper. On Linux the package installed the helper.
+/// Runs `action` once the helper runs. macOS: the app first installs its helper and OpenVPN when they are
+/// missing or old. The install waits for the user, so it runs off the main thread.
+#[cfg(target_os = "macos")]
+fn with_helper(app: &AppHandle, action: impl FnOnce(&AppHandle) + Send + 'static) {
+    let is_current = |parts: &Path| {
+        let same = |name: &str, installed: &str| same_content(&parts.join(name), Path::new(installed));
+        Path::new(SOCKET_PATH).exists()
+            && same("warren-vpnd", "/Library/PrivilegedHelperTools/dev.warren.vpnd")
+            && same("openvpn", "/Library/Application Support/Warren/bin/openvpn")
+    };
+    // The bundle folder with the helper, OpenVPN and the install script. A developer run has none.
+    let parts = app.path().resource_dir().map(|dir| dir.join("vpn")).ok();
+    let Some(parts) = parts.filter(|parts| parts.join("install_vpn_helper.sh").is_file() && !is_current(parts)) else {
+        return action(app);
+    };
+    if app.state::<Vpn>().installing.swap(true, Relaxed) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let installed = install_helper(&parts);
+        let vpn = app.state::<Vpn>();
+        vpn.installing.store(false, Relaxed);
+        match installed {
+            Ok(()) => {
+                vpn.close_link(); // The old helper is gone, and a link to it is dead.
+                lock_data(&app).error = None;
+                action(&app);
+            }
+            Err(problem) => show_error(&app, problem),
+        }
+    });
+}
+
+/// On Linux the package installs the helper (packaging/linux), so the app installs nothing.
 #[cfg(target_os = "linux")]
 fn with_helper(app: &AppHandle, action: impl FnOnce(&AppHandle) + Send + 'static) {
     action(app);
 }
-#[cfg(target_os = "macos")]
-use install::with_helper;
 
-/// Asks the helper for the current state. The answer arrives as an event.
+/// The answer arrives as an event.
 pub fn refresh(app: &AppHandle) {
     send(app, &Request::Status);
 }
 
 fn connect(app: &AppHandle, profile: String) {
     with_helper(app, move |app| {
-        let domains = domains_in_use(app, &profile);
+        let domains = lock_data(app).domains_in_use(&profile);
         send(app, &Request::Connect { profile, domains });
     });
 }
 
-/// Turns a profile on when it is off, and off when it is on. The tray menu uses this.
 pub fn toggle(app: &AppHandle, profile: String) {
-    let is_active = {
-        let vpn = app.state::<Vpn>();
-        let profiles = vpn.profiles.lock().unwrap();
-        profiles
-            .iter()
-            .any(|known| known.id == profile && known.status.is_active())
-    };
-    if is_active {
+    if lock_data(app).active().any(|id| id == profile) {
         send(app, &Request::Disconnect { profile });
     } else {
         connect(app, profile);
     }
 }
 
-/// Saves the user's changes to the domain list of one profile, and applies them at once.
 fn set_overrides(app: &AppHandle, profile: String, added: Vec<String>, disabled: Vec<String>) {
-    let checked =
-        |domains: Vec<String>| domains.iter().map(|domain| parse_domain(domain)).collect();
+    let checked = |domains: Vec<String>| domains.iter().map(|domain| parse_domain(domain)).collect();
     let (added, disabled): (Vec<String>, Vec<String>) = match (checked(added), checked(disabled)) {
         (Ok(added), Ok(disabled)) => (added, disabled),
         (Err(problem), _) | (_, Err(problem)) => return show_error(app, problem),
     };
-
-    let vpn = app.state::<Vpn>();
-    let saved = {
-        let mut overrides = vpn.overrides.lock().unwrap();
-        if added.is_empty() && disabled.is_empty() {
-            overrides.remove(&profile);
-        } else {
-            overrides.insert(profile.clone(), ProfileOverrides { added, disabled });
-        }
-        serde_json::to_string_pretty(&*overrides).expect("overrides have only strings and lists")
-    };
-    if let Some(path) = overrides_file(app) {
-        let written = path
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(&path, saved));
-        if let Err(error) = written {
-            return show_error(app, format!("Could not save the domain list: {error}"));
-        }
+    let mut data = lock_data(app);
+    if added.is_empty() && disabled.is_empty() {
+        data.overrides.remove(&profile);
+    } else {
+        data.overrides.insert(profile.clone(), ProfileOverrides { added, disabled });
     }
-    *vpn.error.lock().unwrap() = None;
+    let saved = serde_json::to_string_pretty(&data.overrides).expect("overrides have only strings and lists");
+    if let Err(error) = crate::write_config(app, OVERRIDES_FILE, &saved) {
+        drop(data);
+        return show_error(app, format!("Could not save the domain list: {error}"));
+    }
+    data.error = None;
+    let domains = data.domains_in_use(&profile);
+    drop(data);
     publish(app);
-
-    let domains = domains_in_use(app, &profile);
     send(app, &Request::SetDomains { profile, domains });
 }
 
-/// Removes a saved profile and the user's changes to its domain list.
 fn remove(app: &AppHandle, profile: String) {
-    let is_active = {
-        let vpn = app.state::<Vpn>();
-        let profiles = vpn.profiles.lock().unwrap();
-        profiles
-            .iter()
-            .any(|known| known.id == profile && known.status.is_active())
-    };
-    if is_active {
+    if lock_data(app).active().any(|id| id == profile) {
         return show_error(app, format!("Disconnect {profile} before you remove it."));
     }
     set_overrides(app, profile.clone(), Vec::new(), Vec::new());
@@ -554,132 +348,82 @@ fn remove(app: &AppHandle, profile: String) {
 /// Example: `pritunl://vpn.example.com/ku/AbCd` gives `https://vpn.example.com/ku/AbCd`.
 fn profile_link_address(link: &str) -> Result<String, String> {
     let link = link.trim();
-    let rest = link
-        .strip_prefix("pritunl://")
-        .or_else(|| link.strip_prefix("https://"))
-        .ok_or("The link must start with pritunl:// or https://")?;
+    let rest = link.strip_prefix("pritunl://").or_else(|| link.strip_prefix("https://"));
+    let rest = rest.ok_or("The link must start with pritunl:// or https://")?;
     // The address goes into one line of curl settings, so it must not end the quotes of that line.
-    let is_safe = !rest.is_empty()
-        && rest
-            .bytes()
-            .all(|byte| byte.is_ascii_graphic() && byte != b'"' && byte != b'\\');
-    if !is_safe {
+    let is_safe = |byte: u8| byte.is_ascii_graphic() && byte != b'"' && byte != b'\\';
+    if rest.is_empty() || !rest.bytes().all(is_safe) {
         return Err("The link has a character that a link cannot have.".to_owned());
     }
     // A `/k/` link opens a page for a person. The same key with `/ku/` gives the profiles as JSON.
     Ok(format!("https://{}", rest.replacen("/k/", "/ku/", 1)))
 }
 
-/// Gives the name for a profile from a link: the server name in the Pritunl header of the profile,
-/// or the file name. Each character that a profile name cannot have becomes a hyphen.
-/// Example: a header with `"server": "Staging Server"` gives `Staging-Server`.
-fn linked_profile_name(file_name: &str, config: &str) -> String {
-    #[derive(Deserialize)]
-    struct Header {
-        server: String,
-    }
-    // Pritunl starts a profile with its details as JSON, with `#` before each line.
-    let header: String = config
-        .lines()
-        .map_while(|line| line.strip_prefix('#'))
-        .collect();
-    let name = serde_json::from_str::<Header>(&header)
-        .map(|header| header.server)
-        .unwrap_or_else(|_| file_name.trim_end_matches(".ovpn").to_owned());
-    name.trim()
-        .chars()
-        .take(40)
-        .map(|character| {
-            if character.is_ascii_alphanumeric() {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect()
-}
-
-/// Reads the answer of a Pritunl link and checks each profile in it. The answer is JSON that
-/// gives the profile text for each file name. It gives each profile as (name, text).
+/// Reads a Pritunl link's answer (file name to profile text) and checks each profile as a file import does. A
+/// profile's name is the server name in its header, or else its file name, e.g. `Staging Server` → `Staging-Server`.
 fn linked_profiles(answer: &str) -> Result<Vec<(String, String)>, String> {
     let files: BTreeMap<String, String> = serde_json::from_str(answer)
         .map_err(|_| "The link did not give VPN profiles. Get a new link and try again.")?;
     if files.is_empty() {
         return Err("The link gave no VPN profiles.".to_owned());
     }
-    let mut profiles = Vec::new();
-    let mut problems = Vec::new();
+    let safe = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+    let (mut profiles, mut problems) = (Vec::new(), Vec::new());
     for (file_name, config) in files {
-        let name = linked_profile_name(&file_name, &config);
+        // Pritunl starts a profile with its details as JSON, with `#` before each line.
+        let header: String = config.lines().map_while(|line| line.strip_prefix('#')).collect();
+        let header: Value = serde_json::from_str(&header).unwrap_or_default();
+        let name = header["server"].as_str().unwrap_or(file_name.trim_end_matches(".ovpn"));
+        let name: String = name.trim().chars().take(40).map(safe).collect();
         match profile_id(&name).and_then(|_| validate(&config)) {
             Ok(()) => profiles.push((name, config)),
             Err(problem) => problems.push(format!("{file_name}: {problem}")),
         }
     }
     // One bad profile stops the import, so the user sees one clear result.
-    if problems.is_empty() {
-        Ok(profiles)
-    } else {
-        Err(format!("Nothing was imported. {}", problems.join("; ")))
-    }
+    if problems.is_empty() { Ok(profiles) } else { Err(format!("Nothing was imported. {}", problems.join("; "))) }
 }
 
-/// Downloads the answer of a Pritunl link with the `curl` of the system, which checks the server's
+/// Downloads the answer of a Pritunl link with the system's `curl`, which checks the server's
 /// certificate against the system's list.
 fn download_link(address: &str) -> Result<String, String> {
-    let failed = |reason: String| format!("Could not get the profiles from the link: {reason}");
+    let failed = |reason: &str| format!("Could not get the profiles from the link: {reason}");
+    #[rustfmt::skip]
     let mut curl = Process::new("/usr/bin/curl")
-        .args(["--silent", "--show-error", "--fail", "--proto", "=https"])
-        .args(["--max-time", "30", "--max-filesize", "1000000"])
-        .args(["--user-agent", "pritunl", "--config", "-"])
+        .args(["--silent", "--show-error", "--fail", "--proto", "=https", "--max-time", "30", "--max-filesize", "1000000",
+            "--user-agent", "pritunl", "--config", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| failed(error.to_string()))?;
-    // The link is a secret, and other users can see the arguments of a process. So curl reads it
-    // from its input.
+        .map_err(|error| failed(&error.to_string()))?;
+    // The link is a secret, and other users can see the arguments of a process, so curl reads it.
     if let Some(mut input) = curl.stdin.take() {
         let _ = writeln!(input, "url = \"{address}\"");
     }
-    let output = curl
-        .wait_with_output()
-        .map_err(|error| failed(error.to_string()))?;
-    if output.status.success() {
-        String::from_utf8(output.stdout).map_err(|_| failed("the answer is not text".to_owned()))
-    } else {
+    let output = curl.wait_with_output().map_err(|error| failed(&error.to_string()))?;
+    if !output.status.success() {
+        // The first line has the reason. For a certificate problem, curl adds lines of advice.
         let reason = String::from_utf8_lossy(&output.stderr);
-        Err(failed(
-            // The first line has the reason. For a certificate problem, curl adds lines of advice.
-            reason
-                .lines()
-                .next()
-                .unwrap_or("no reason given")
-                .trim_start_matches("curl: ")
-                .to_owned(),
-        ))
+        return Err(failed(reason.lines().next().unwrap_or("no reason given").trim_start_matches("curl: ")));
     }
+    String::from_utf8(output.stdout).map_err(|_| failed("the answer is not text"))
 }
 
-/// Imports each profile of a Pritunl link. The download can take time, so it runs off the main
-/// thread, and the view says that an import runs.
 fn import_link(app: &AppHandle, link: &str) {
     let address = match profile_link_address(link) {
         Ok(address) => address,
         Err(problem) => return show_error(app, problem),
     };
-    let vpn = app.state::<Vpn>();
-    if vpn.importing.swap(true, Ordering::Relaxed) {
+    if app.state::<Vpn>().importing.swap(true, Relaxed) {
         return;
     }
-    *vpn.error.lock().unwrap() = None;
+    lock_data(app).error = None;
     publish(app);
-
     let app = app.clone();
     std::thread::spawn(move || {
         let profiles = download_link(&address).and_then(|answer| linked_profiles(&answer));
-        let vpn = app.state::<Vpn>();
-        vpn.importing.store(false, Ordering::Relaxed);
+        app.state::<Vpn>().importing.store(false, Relaxed);
         match profiles {
             Ok(profiles) => {
                 publish(&app);
@@ -694,41 +438,27 @@ fn import_link(app: &AppHandle, link: &str) {
     });
 }
 
-/// Runs one command from the window. `json` is one `Command` as JSON.
 pub fn handle_command(app: &AppHandle, json: &str) {
     match serde_json::from_str(json) {
         Ok(Command::Connect { profile }) => connect(app, profile),
         Ok(Command::Disconnect { profile }) => send(app, &Request::Disconnect { profile }),
-        Ok(Command::Import { name, config }) => with_helper(app, move |app| {
-            send(app, &Request::Import { name, config });
-        }),
+        Ok(Command::Import { name, config }) => {
+            with_helper(app, move |app| send(app, &Request::Import { name, config }))
+        }
         Ok(Command::ImportLink { link }) => import_link(app, &link),
         Ok(Command::Remove { profile }) => remove(app, profile),
-        Ok(Command::SetOverrides {
-            profile,
-            added,
-            disabled,
-        }) => set_overrides(app, profile, added, disabled),
+        Ok(Command::SetOverrides { profile, added, disabled }) => set_overrides(app, profile, added, disabled),
         Err(error) => show_error(app, format!("The VPN command is not valid: {error}")),
     }
 }
 
-/// Stops all tunnels and waits a short time until they are gone. Quit uses this.
 pub fn disconnect_all(app: &AppHandle) {
-    let active: Vec<String> = {
-        let vpn = app.state::<Vpn>();
-        let profiles = vpn.profiles.lock().unwrap();
-        profiles
-            .iter()
-            .filter(|profile| profile.status.is_active())
-            .map(|profile| profile.id.clone())
-            .collect()
-    };
+    let active: Vec<String> = lock_data(app).active().map(str::to_owned).collect();
     for profile in active {
         send(app, &Request::Disconnect { profile });
     }
     let deadline = Instant::now() + Duration::from_secs(3);
-    while has_active_tunnel(app) && Instant::now() < deadline {
+    while lock_data(app).active().next().is_some() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -737,26 +467,24 @@ pub fn disconnect_all(app: &AppHandle) {
 mod tests {
     use super::*;
 
-    fn names(entries: &[DomainEntry]) -> Vec<(&str, Source, bool)> {
-        entries
-            .iter()
-            .map(|entry| (entry.domain.as_str(), entry.source, entry.enabled))
-            .collect()
+    /// Gives each entry as "domain Source enabled". Example: "mine.dev User true".
+    fn entries(company: &[&str], added: &[&str], disabled: &[&str]) -> Vec<String> {
+        let owned = |domains: &[&str]| domains.iter().map(|domain| domain.to_string()).collect::<Vec<_>>();
+        let overrides = ProfileOverrides { added: owned(added), disabled: owned(disabled) };
+        let entries = domain_entries(&owned(company), &overrides);
+        entries.iter().map(|entry| format!("{} {:?} {}", entry.domain, entry.source, entry.enabled)).collect()
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn same_content_is_true_only_for_equal_files() {
-        use super::install::same_content;
         let dir = std::env::temp_dir().join(format!("warren-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let file = |name: &str, content: &[u8]| {
-            let path = dir.join(name);
-            fs::write(&path, content).unwrap();
-            path
+            fs::write(dir.join(name), content).unwrap();
+            dir.join(name)
         };
-        let big = vec![7; 200_000];
-        let mut changed = big.clone();
+        let (big, mut changed) = (vec![7; 200_000], vec![7; 200_000]);
         changed[150_000] = 8;
         let first = file("first", &big);
         assert!(same_content(&first, &file("equal", &big)));
@@ -768,93 +496,43 @@ mod tests {
 
     #[test]
     fn the_list_is_the_company_list_with_the_user_changes_on_top() {
-        let company = ["a.corp.com".to_owned(), "b.corp.com".to_owned()];
-        let overrides = ProfileOverrides {
-            added: vec!["mine.dev".to_owned(), "a.corp.com".to_owned()],
-            disabled: vec!["b.corp.com".to_owned(), "gone.corp.com".to_owned()],
-        };
-        assert_eq!(
-            names(&domain_entries(&company, &overrides)),
-            [
-                ("a.corp.com", Source::Company, true),
-                ("b.corp.com", Source::Company, false),
-                ("mine.dev", Source::User, true),
-            ]
-        );
+        let list =
+            entries(&["a.corp.com", "b.corp.com"], &["mine.dev", "a.corp.com"], &["b.corp.com", "gone.corp.com"]);
+        assert_eq!(list, ["a.corp.com Company true", "b.corp.com Company false", "mine.dev User true"]);
     }
 
     #[test]
     fn the_user_can_turn_off_a_domain_that_the_user_added() {
-        let overrides = ProfileOverrides {
-            added: vec!["mine.dev".to_owned(), "other.dev".to_owned()],
-            disabled: vec!["mine.dev".to_owned()],
-        };
-        assert_eq!(
-            names(&domain_entries(&[], &overrides)),
-            [
-                ("mine.dev", Source::User, false),
-                ("other.dev", Source::User, true),
-            ]
-        );
+        let list = entries(&[], &["mine.dev", "other.dev"], &["mine.dev"]);
+        assert_eq!(list, ["mine.dev User false", "other.dev User true"]);
     }
 
     #[test]
     fn a_new_company_list_keeps_the_user_changes() {
-        let overrides = ProfileOverrides {
-            added: vec!["mine.dev".to_owned()],
-            disabled: vec!["b.corp.com".to_owned()],
-        };
-        let newer = ["b.corp.com".to_owned(), "c.corp.com".to_owned()];
-        assert_eq!(
-            names(&domain_entries(&newer, &overrides)),
-            [
-                ("b.corp.com", Source::Company, false),
-                ("c.corp.com", Source::Company, true),
-                ("mine.dev", Source::User, true),
-            ]
-        );
+        let list = entries(&["b.corp.com", "c.corp.com"], &["mine.dev"], &["b.corp.com"]);
+        assert_eq!(list, ["b.corp.com Company false", "c.corp.com Company true", "mine.dev User true"]);
     }
 
     #[test]
     fn a_pritunl_link_becomes_the_https_address_of_its_json() {
         let address = "https://vpn.example.com/ku/AbCd";
-        assert_eq!(
-            profile_link_address(" pritunl://vpn.example.com/ku/AbCd\n").unwrap(),
-            address
-        );
-        assert_eq!(
-            profile_link_address("https://vpn.example.com/k/AbCd").unwrap(),
-            address
-        );
-        for bad in [
-            "",
-            "http://vpn.example.com/ku/x",
-            "pritunl://",
-            "https://a/ku/x\" -o \"/tmp/f",
-            "file:///etc/passwd",
-        ] {
-            assert!(
-                profile_link_address(bad).is_err(),
-                "{bad:?} must be refused"
-            );
+        assert_eq!(profile_link_address(" pritunl://vpn.example.com/ku/AbCd\n").unwrap(), address);
+        assert_eq!(profile_link_address("https://vpn.example.com/k/AbCd").unwrap(), address);
+        let bad =
+            ["", "http://vpn.example.com/ku/x", "pritunl://", "https://a/ku/x\" -o \"/tmp/f", "file:///etc/passwd"];
+        for bad in bad {
+            assert!(profile_link_address(bad).is_err(), "{bad:?} must be refused");
         }
     }
 
     #[test]
     fn the_profiles_of_a_link_get_the_server_name_and_the_profile_check() {
         let body = "client\ndev tun\nremote vpn.example.com 1194 udp\n";
-        let with_header =
-            format!("#{{\n#\t\"user\": \"me\",\n#\t\"server\": \"Staging Server\"\n#}}\n{body}");
-        let answer = |second: &str| {
-            serde_json::json!({"org_me_staging.ovpn": with_header, "org_me_util.ovpn": second})
-                .to_string()
-        };
+        let with_header = format!("#{{\n#\t\"user\": \"me\",\n#\t\"server\": \"Staging Server\"\n#}}\n{body}");
+        let answer = |second: &str| json!({"org_me_staging.ovpn": with_header, "org_me_util.ovpn": second}).to_string();
         assert_eq!(
             linked_profiles(&answer(body)).unwrap(),
-            [
-                ("Staging-Server".to_owned(), with_header.clone()),
-                ("org-me-util".to_owned(), body.to_owned()),
-            ]
+            [("Staging-Server".to_owned(), with_header.clone()), ("org-me-util".to_owned(), body.to_owned())]
         );
         let refused = linked_profiles(&answer(&format!("{body}up /bin/sh\n"))).unwrap_err();
         assert!(refused.contains("org_me_util.ovpn") && refused.contains("Nothing was imported"));
@@ -865,11 +543,6 @@ mod tests {
     #[test]
     fn the_mock_company_list_is_valid() {
         let company = fetch_company_domains();
-        assert!(
-            company
-                .values()
-                .flatten()
-                .all(|domain| parse_domain(domain).as_deref() == Ok(domain))
-        );
+        assert!(company.values().flatten().all(|domain| parse_domain(domain).as_deref() == Ok(domain)));
     }
 }

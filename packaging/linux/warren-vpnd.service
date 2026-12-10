@@ -2,9 +2,7 @@
 Description=Warren VPN helper
 Requires=warren-vpnd.socket
 After=network.target systemd-resolved.service
-
 [Service]
-# The helper ends by itself when no tunnel is up and no client is connected. The socket stays,
-# and systemd starts the helper again for the next client. So nothing runs while the VPN is off.
+# The helper ends by itself when no tunnel is up and no client is connected; the socket starts it again.
 ExecStart=/usr/libexec/warren/warren-vpnd
 LogsDirectory=warren-vpn

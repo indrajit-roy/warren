@@ -2,22 +2,10 @@ import type { ReactNode } from "react";
 import { Pressable, StyleSheet, Text } from "react-native";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { pressDepth, useGrip } from "./motion";
-import { shared, uiFont } from "./styles";
-import { useColors } from "./theme";
+import { shared, uiFont, useColors } from "./theme";
 
-/**
- * A button with a fill, or a quiet text button. With the pointer over it, a soft layer in the
- * colour of the label shows. During a press the layer is stronger and the button is a little
- * smaller.
- *
- * @example
- * <Button label="Add profile" look="accent" onPress={open} />
- * <Button label="Switch to light mode" look="text" icon={(color) => <ThemeIcon color={color} />} onPress={toggle} />
- *
- * With `icon`, the button shows the icon in the colour of the label, and `label` is only the name
- * that screen readers say. With `expanded`, the button opens a menu: it tells screen readers if
- * the menu is open, and it keeps the soft layer while the menu is open.
- */
+type Look = "fill" | "accent" | "danger" | "text" | "textAccent" | "textDanger";
+
 export function Button({
   label,
   icon,
@@ -29,38 +17,31 @@ export function Button({
 }: {
   label: string;
   icon?: (color: string) => ReactNode;
-  look?: "fill" | "accent" | "danger" | "text" | "textAccent" | "textDanger";
+  look?: Look;
   disabled?: boolean;
   expanded?: boolean;
   onPress: () => void;
-  /** A stable name for the end-to-end checks. React Native Web gives it as `data-testid`. */
   testID?: string;
 }) {
   const colors = useColors();
   const { grip, pointerProps } = useGrip();
   const isText = look.startsWith("text");
-  const background = {
-    fill: colors.fill,
-    accent: colors.accent,
-    danger: colors.down,
-    text: undefined,
-    textAccent: undefined,
-    textDanger: undefined,
-  }[look];
-  const textColor = {
-    fill: colors.ink,
-    accent: colors.onStrong,
-    danger: colors.onStrong,
-    text: colors.ink2,
-    textAccent: colors.accent,
-    textDanger: colors.down,
-  }[look];
+  const [background, textColor]: [string | undefined, string] = {
+    fill: [colors.fill, colors.ink],
+    accent: [colors.accent, colors.onStrong],
+    danger: [colors.down, colors.onStrong],
+    text: [undefined, colors.ink2],
+    textAccent: [undefined, colors.accent],
+    textDanger: [undefined, colors.down],
+  }[look] as [string | undefined, string];
   const pressStyle = useAnimatedStyle(() => ({
     transform: [{ scale: 1 - pressDepth(grip.value) * 0.04 }],
   }));
   const layerStyle = useAnimatedStyle(() => ({
     opacity: Math.max(grip.value, expanded ? 0.35 : 0) * 0.14,
   }));
+  const shape = isText ? styles.textButton : styles.button;
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -73,7 +54,7 @@ export function Button({
     >
       <Animated.View
         style={[
-          isText ? styles.textButton : styles.button,
+          shape,
           icon !== undefined && styles.iconButton,
           { backgroundColor: background, opacity: disabled ? 0.6 : 1 },
           pressStyle,
@@ -83,7 +64,7 @@ export function Button({
           <Animated.View
             style={[
               StyleSheet.absoluteFill,
-              isText ? styles.textButton : styles.button,
+              shape,
               styles.layer,
               { backgroundColor: textColor },
               layerStyle,
@@ -102,7 +83,7 @@ export function Button({
 
 const styles = StyleSheet.create({
   button: { height: 30, paddingHorizontal: 13, borderRadius: 8, justifyContent: "center" },
-  // The negative margin keeps the label of a text button in line with the text around it.
+  // Negative horizontal margin keeps quiet text button labels aligned with surrounding text.
   textButton: {
     height: 24,
     paddingHorizontal: 6,
