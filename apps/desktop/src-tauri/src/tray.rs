@@ -324,6 +324,16 @@ pub fn refresh_menu(app: &AppHandle) {
         }
         Err(error) => eprintln!("could not make the tray menu: {error}"),
     }
+    #[cfg(target_os = "linux")]
+    {
+        let (_, profiles) = vpn::menu_entries(app);
+        let connected: Vec<String> = profiles
+            .into_iter()
+            .filter(|(_, status)| matches!(status, Status::Connected))
+            .map(|(id, _)| id)
+            .collect();
+        linux_panel::show_connected(app, &connected);
+    }
 }
 
 /// Makes the tray icon. `refresh_menu` gives it its menu.
@@ -334,12 +344,12 @@ pub fn refresh_menu(app: &AppHandle) {
 /// because its tile has a margin and the mark sits inside the tile.
 ///
 /// Linux has no template images, so `linux_panel` picks a white or a black glyph and swaps it
-/// when the desktop turns light or dark.
+/// when the desktop turns light or dark. While a tunnel is connected, the rabbit turns green.
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let icon = tauri::include_image!("icons/tray.png");
     #[cfg(target_os = "linux")]
-    let icon = linux_panel::glyph(linux_panel::is_light());
+    let icon = linux_panel::start();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let icon = tauri::include_image!("icons/tray-linux.png");
     TrayIconBuilder::with_id(TRAY_ID)
@@ -369,9 +379,16 @@ mod linux_panel {
         gio::{self, prelude::*},
         glib::Variant,
     };
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
     use tauri::{AppHandle, image::Image};
 
     use super::TRAY_ID;
+
+    /// True while the panel is light.
+    static LIGHT: AtomicBool = AtomicBool::new(false);
+    /// True while at least one VPN tunnel is connected.
+    static CONNECTED: AtomicBool = AtomicBool::new(false);
 
     const PORTAL: &str = "org.freedesktop.portal.Desktop";
     const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -379,18 +396,45 @@ mod linux_panel {
     const APPEARANCE: &str = "org.freedesktop.appearance";
     const PREFER_LIGHT: u32 = 2;
 
-    /// The white glyph for a dark panel, the black one for a light panel.
-    pub fn glyph(light_panel: bool) -> Image<'static> {
-        if light_panel {
-            tauri::include_image!("icons/tray-linux-black.png")
-        } else {
-            tauri::include_image!("icons/tray-linux.png")
+    /// Reads the panel color and gives the first glyph. Example: the black glyph on KDE
+    /// Plasma with the Breeze light theme.
+    pub fn start() -> Image<'static> {
+        LIGHT.store(
+            !on_gnome() && read_color_scheme() == Some(PREFER_LIGHT),
+            Relaxed,
+        );
+        glyph()
+    }
+
+    /// The white glyph for a dark panel, the black one for a light panel. The rabbit is green
+    /// while a tunnel is connected.
+    fn glyph() -> Image<'static> {
+        match (LIGHT.load(Relaxed), CONNECTED.load(Relaxed)) {
+            (false, false) => tauri::include_image!("icons/tray-linux.png"),
+            (false, true) => tauri::include_image!("icons/tray-linux-connected.png"),
+            (true, false) => tauri::include_image!("icons/tray-linux-black.png"),
+            (true, true) => tauri::include_image!("icons/tray-linux-black-connected.png"),
         }
     }
 
-    /// True when the panel is light. Example: KDE Plasma with the Breeze light theme.
-    pub fn is_light() -> bool {
-        !on_gnome() && read_color_scheme() == Some(PREFER_LIGHT)
+    /// Shows whether a tunnel is connected: the green rabbit, and the profile names in the
+    /// tooltip. It changes the tray only when the state changes. Example: `["Util-Server"]`
+    /// gives the tooltip "Warren: connected to Util-Server".
+    pub fn show_connected(app: &AppHandle, profiles: &[String]) {
+        let connected = !profiles.is_empty();
+        if CONNECTED.swap(connected, Relaxed) == connected {
+            return;
+        }
+        let Some(tray) = app.tray_by_id(TRAY_ID) else {
+            return;
+        };
+        let _ = tray.set_icon(Some(glyph()));
+        let tooltip = if connected {
+            format!("Warren: connected to {}", profiles.join(", "))
+        } else {
+            "Warren".to_owned()
+        };
+        let _ = tray.set_tooltip(Some(tooltip));
     }
 
     /// Swaps the glyph each time the desktop turns light or dark. It must run on the main
@@ -418,7 +462,8 @@ mod linux_panel {
                 if key == "color-scheme"
                     && let Some(tray) = app.tray_by_id(TRAY_ID)
                 {
-                    let _ = tray.set_icon(Some(glyph(value.get::<u32>() == Some(PREFER_LIGHT))));
+                    LIGHT.store(value.get::<u32>() == Some(PREFER_LIGHT), Relaxed);
+                    let _ = tray.set_icon(Some(glyph()));
                 }
             },
         );

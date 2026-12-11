@@ -18,6 +18,7 @@ Needs `rsvg-convert` (brew install librsvg, or apt install librsvg2-bin). `icon.
 Example: python3 scripts/make_icons.py
 """
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
@@ -45,6 +46,18 @@ def app_icon_svg(size: int, tight: bool) -> str:
     assert FULL_CANVAS in text, f"{source.name} must keep {FULL_CANVAS}"
     return text.replace(FULL_CANVAS, TIGHT, 1) if tight else text
 
+
+
+def lit_rabbit(glyph: str, green: str) -> str:
+    """Fills the rabbit opening of a tray glyph with `green`, inside the disc.
+    Example: lit_rabbit(svg, "#1a9a5d")."""
+    shapes = re.search(r'<g fill="#000">(.*?)</g></mask>', glyph)
+    assert shapes, "the tray glyph no longer draws its rabbit in a mask"
+    fill = (
+        '<clipPath id="disc"><circle cx="50" cy="50" r="46"/></clipPath>'
+        f'<g clip-path="url(#disc)" fill="{green}">{shapes.group(1)}</g>'
+    )
+    return glyph.replace("</svg>", fill + "\n</svg>")
 
 def render(svg_text: str, out: pathlib.Path, size: int) -> pathlib.Path:
     """Draws SVG text into a square PNG and checks its size. Example: render(text, path, 128)."""
@@ -120,6 +133,11 @@ def main() -> None:
     black = linux_glyph.replace('viewBox="4 4 92 92" fill="#fff"', 'viewBox="4 4 92 92" fill="#000"')
     assert black != linux_glyph, "tray-linux.svg no longer sets fill on its root"
     render(black, ICONS / "tray-linux-black.png", 64)
+    # While a VPN tunnel is connected, the rabbit opening fills with the "up" green of the app
+    # window (packages/core/src/tokens.ts): the light theme's on the white disc, the dark
+    # theme's on the black disc.
+    render(lit_rabbit(linux_glyph, "#1a9a5d"), ICONS / "tray-linux-connected.png", 64)
+    render(lit_rabbit(black, "#46cf90"), ICONS / "tray-linux-black-connected.png", 64)
 
     # Expo page (the window build of the installed app).
     app_icon(EXPO / "icon.png", 512)

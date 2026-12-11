@@ -76,7 +76,7 @@ The tray process, window process, IPC pipe, UI, and VPN logic are shared across 
 | OpenVPN binary | Bundled custom build (OpenSSL, LZO, LZ4) | System package (2.6+, with DCO disabled) |
 | Helper installation | Admin password prompt (`osascript`) on first connect | Installed by `.deb`/`.rpm` (`/usr/libexec/warren/`, `/usr/lib/systemd/system/`) |
 | Distribution package | `.zip` containing `Warren.app` | `.deb` and `.rpm` (built on Ubuntu 24.04 / glibc 2.39; static musl helper) |
-| Tray icon | Black template icon (OS-tinted) | White icon (`icons/tray-linux.png`); black (`icons/tray-linux-black.png`) when the desktop is light, except on GNOME, whose top bar is always dark |
+| Tray icon | Black template icon (OS-tinted) | White icon (`icons/tray-linux.png`); black (`icons/tray-linux-black.png`) when the desktop is light, except on GNOME, whose top bar is always dark. The rabbit turns green while a tunnel is connected |
 
 ### Linux Implementation Notes
 
