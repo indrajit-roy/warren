@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.5](https://github.com/indrajit-roy/warren/compare/v0.2.4...v0.2.5) (2026-12-11)
+
+
+### Features
+
+* **app:** turn the Linux tray rabbit green while a VPN is connected ([#13](https://github.com/indrajit-roy/warren/issues/13)) ([799b2fb](https://github.com/indrajit-roy/warren/commit/799b2fb2fdd8b32daa7669c75e036aba331b288d))
+
 ## [0.2.4](https://github.com/indrajit-roy/warren/compare/v0.2.3...v0.2.4) (2026-12-10)
 
 
