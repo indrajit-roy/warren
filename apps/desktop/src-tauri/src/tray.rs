@@ -26,6 +26,7 @@ use crate::{
 const TRAY_ID: &str = "main";
 const VPN_TOGGLE_PREFIX: &str = "vpn-toggle:";
 const THEME_PREFIX: &str = "theme:";
+const NO_PROFILES: &str = "VPN: no profiles. Import one in the window.";
 
 /// The running window process and the pipe to send it messages.
 struct WindowProcess {
@@ -248,81 +249,143 @@ fn listen_for_automation(app: AppHandle) {
     });
 }
 
-/// Makes the tray menu from the current theme setting and VPN state.
-fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let no_key = None::<&str>;
-    let current_theme = *app.state::<TrayState>().theme.lock().unwrap();
-    let menu = Menu::new(app)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "open-window",
-        "Open Warren",
-        true,
-        no_key,
-    )?)?;
-    let theme_menu = Submenu::new(app, "Theme", true)?;
-    for (theme, label) in [
-        (ThemeMode::System, "System"),
-        (ThemeMode::Light, "Light"),
-        (ThemeMode::Dark, "Dark"),
-    ] {
-        theme_menu.append(&CheckMenuItem::with_id(
-            app,
-            format!("{THEME_PREFIX}{theme}"),
-            label,
-            true,
-            theme == current_theme,
-            no_key,
-        )?)?;
-    }
-    menu.append(&theme_menu)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
+/// The place of the first VPN line in the tray menu. "Open Warren", "Theme" and a separator are
+/// above it.
+const VPN_POSITION: usize = 3;
 
-    let (problem, profiles) = vpn::menu_entries(app);
-    for (id, status) in &profiles {
-        let label = match status {
-            Status::Off => format!("VPN: {id}"),
-            Status::Connecting => format!("VPN: {id} (connecting…)"),
-            Status::Connected => format!("VPN: {id} (connected)"),
-            Status::Failed { .. } => format!("VPN: {id} (failed)"),
-        };
-        let item_id = format!("{VPN_TOGGLE_PREFIX}{id}");
-        menu.append(&CheckMenuItem::with_id(
-            app,
-            item_id,
-            label,
-            true,
-            status.is_active(),
-            no_key,
-        )?)?;
-    }
-    if profiles.is_empty() {
-        let note =
-            problem.unwrap_or_else(|| "VPN: no profiles. Import one in the window.".to_owned());
-        menu.append(&MenuItem::with_id(app, "vpn-note", note, false, no_key)?)?;
-    }
-
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "quit",
-        "Quit Warren",
-        true,
-        no_key,
-    )?)?;
-    Ok(menu)
+/// The tray menu and the items in it that change.
+///
+/// The app keeps one menu and changes it in place. A new menu for each change would close the
+/// menu while the user looks at it, because macOS closes an open menu when the old one is dropped.
+struct TrayMenu {
+    menu: Menu<Wry>,
+    themes: Vec<(ThemeMode, CheckMenuItem<Wry>)>,
+    /// The line that the menu shows when there are no profiles.
+    vpn_note: MenuItem<Wry>,
+    /// The profiles that the menu shows, by id. When it is empty, the menu shows `vpn_note`.
+    profiles: Mutex<Vec<(String, CheckMenuItem<Wry>)>>,
 }
 
-/// Shows the current theme and VPN state in the tray menu.
-pub fn refresh_menu(app: &AppHandle) {
-    let Some(tray) = app.tray_by_id(TRAY_ID) else {
-        return;
-    };
-    match build_menu(app) {
-        Ok(menu) => {
-            let _ = tray.set_menu(Some(menu));
+impl TrayMenu {
+    /// Makes the menu with no profiles and no theme checked. `update` fills these in.
+    fn new(app: &AppHandle) -> tauri::Result<Self> {
+        let no_key = None::<&str>;
+        let menu = Menu::new(app)?;
+        menu.append(&MenuItem::with_id(
+            app,
+            "open-window",
+            "Open Warren",
+            true,
+            no_key,
+        )?)?;
+        let theme_menu = Submenu::new(app, "Theme", true)?;
+        let mut themes = Vec::new();
+        for (theme, label) in [
+            (ThemeMode::System, "System"),
+            (ThemeMode::Light, "Light"),
+            (ThemeMode::Dark, "Dark"),
+        ] {
+            let id = format!("{THEME_PREFIX}{theme}");
+            let item = CheckMenuItem::with_id(app, id, label, true, false, no_key)?;
+            theme_menu.append(&item)?;
+            themes.push((theme, item));
         }
-        Err(error) => eprintln!("could not make the tray menu: {error}"),
+        menu.append(&theme_menu)?;
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+
+        let vpn_note = MenuItem::with_id(app, "vpn-note", NO_PROFILES, false, no_key)?;
+        menu.append(&vpn_note)?;
+
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+        menu.append(&MenuItem::with_id(
+            app,
+            "quit",
+            "Quit Warren",
+            true,
+            no_key,
+        )?)?;
+        Ok(Self {
+            menu,
+            themes,
+            vpn_note,
+            profiles: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// Shows the current theme setting and VPN state.
+    ///
+    /// It sets each check mark, also when the state did not change, because a click on an item
+    /// changes its check mark by itself.
+    fn update(&self, app: &AppHandle) -> tauri::Result<()> {
+        let current_theme = *app.state::<TrayState>().theme.lock().unwrap();
+        for (theme, item) in &self.themes {
+            item.set_checked(*theme == current_theme)?;
+        }
+
+        let (problem, profiles) = vpn::menu_entries(app);
+        self.vpn_note
+            .set_text(problem.as_deref().unwrap_or(NO_PROFILES))?;
+        let mut shown = self.profiles.lock().unwrap();
+        if !shown
+            .iter()
+            .map(|(id, _)| id)
+            .eq(profiles.iter().map(|(id, _)| id))
+        {
+            self.replace_profiles(app, &mut shown, &profiles)?;
+        }
+        for ((_, item), (id, status)) in shown.iter().zip(&profiles) {
+            item.set_text(profile_label(id, status))?;
+            item.set_checked(status.is_active())?;
+        }
+        Ok(())
+    }
+
+    /// Replaces the VPN lines, for when a profile comes or goes.
+    fn replace_profiles(
+        &self,
+        app: &AppHandle,
+        shown: &mut Vec<(String, CheckMenuItem<Wry>)>,
+        profiles: &[(String, Status)],
+    ) -> tauri::Result<()> {
+        if shown.is_empty() {
+            self.menu.remove(&self.vpn_note)?;
+        }
+        for (_, item) in shown.drain(..) {
+            self.menu.remove(&item)?;
+        }
+        for (id, status) in profiles {
+            let item = CheckMenuItem::with_id(
+                app,
+                format!("{VPN_TOGGLE_PREFIX}{id}"),
+                profile_label(id, status),
+                true,
+                status.is_active(),
+                None::<&str>,
+            )?;
+            self.menu.insert(&item, VPN_POSITION + shown.len())?;
+            shown.push((id.clone(), item));
+        }
+        if shown.is_empty() {
+            self.menu.insert(&self.vpn_note, VPN_POSITION)?;
+        }
+        Ok(())
+    }
+}
+
+/// Gives the text of one VPN line. Example: "VPN: Util-Server (connected)".
+fn profile_label(id: &str, status: &Status) -> String {
+    match status {
+        Status::Off => format!("VPN: {id}"),
+        Status::Connecting => format!("VPN: {id} (connecting…)"),
+        Status::Connected => format!("VPN: {id} (connected)"),
+        Status::Failed { .. } => format!("VPN: {id} (failed)"),
+    }
+}
+
+/// Shows the current theme and VPN state in the tray menu. It must run on the main thread.
+pub fn refresh_menu(app: &AppHandle) {
+    if let Err(error) = app.state::<TrayMenu>().update(app) {
+        eprintln!("could not update the tray menu: {error}");
     }
     #[cfg(target_os = "linux")]
     {
@@ -336,7 +399,7 @@ pub fn refresh_menu(app: &AppHandle) {
     }
 }
 
-/// Makes the tray icon. `refresh_menu` gives it its menu.
+/// Makes the tray icon and its menu. `refresh_menu` fills in the menu.
 ///
 /// The icon is a black glyph that fills its whole image (`icons/tray.png`, made from
 /// `icons/tray.svg`). As a template image, macOS sizes it to the menu bar and colors it to match
@@ -352,7 +415,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let icon = linux_panel::start();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let icon = tauri::include_image!("icons/tray-linux.png");
+    let tray_menu = TrayMenu::new(app)?;
     TrayIconBuilder::with_id(TRAY_ID)
+        .menu(&tray_menu.menu)
         .icon(icon)
         .icon_as_template(true)
         .tooltip("Warren")
@@ -362,6 +427,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
+    app.manage(tray_menu);
     #[cfg(target_os = "linux")]
     linux_panel::follow(app);
     Ok(())
